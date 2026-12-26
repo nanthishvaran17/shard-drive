@@ -211,11 +211,13 @@ This project is licensed under the **MIT License** — see the [LICENSE](LICENSE
 
 <div align="center">
 
-<p>
-  <b>Built by <a href="https://github.com/nanthishvaran17">Nanthish.S</a></b>
-</p>
+<a href="https://github.com/nanthishvaran17">
+  <img src="docs/assets/built-by-nanthish.svg" alt="Built with love by Mr.S.Nanthish" width="680" />
+</a>
 
-[![Built by Nanthish.S](https://img.shields.io/badge/Built%20by-Nanthish.S-007AFF?style=flat-square&logo=github&logoColor=white)](https://github.com/nanthishvaran17)
+<br/>
+
+[![Built by Mr.S.Nanthish](https://img.shields.io/badge/Built%20by-Mr.S.Nanthish-007AFF?style=flat-square&logo=github&logoColor=white)](https://github.com/nanthishvaran17)
 [![Repo](https://img.shields.io/badge/ShardDrive-Star%20on%20GitHub-1D1D1F?style=flat-square&logo=github&logoColor=white)](https://github.com/nanthishvaran17/shard-drive)
 
 </div>

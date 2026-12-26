@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 104" width="760" height="104" role="img" aria-label="Built with love by Mr.S.Nanthish">
+  <defs>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F5F7FA"/>
+    </linearGradient>
+    <linearGradient id="avatarGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A84FF"/>
+      <stop offset="100%" stop-color="#5856D6"/>
+    </linearGradient>
+    <filter id="softElev" x="-8%" y="-12%" width="116%" height="136%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#1D1D1F" flood-opacity="0.06"/>
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#1D1D1F" flood-opacity="0.04"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#softElev)">
+    <rect x="8" y="8" width="744" height="84" rx="20" fill="url(#cardBg)" stroke="#E5E5EA" stroke-width="1.2"/>
+
+    <!-- Apple-style Squircle Monogram -->
+    <rect x="24" y="24" width="52" height="52" rx="14" fill="url(#avatarGrad)"/>
+    <text x="50" y="56" text-anchor="middle" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="18" font-weight="700" letter-spacing="0.5">
+      SN
+    </text>
+
+    <!-- Author Title & Subtitle -->
+    <text x="92" y="45" fill="#1D1D1F" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="16" font-weight="700">
+      Built with ❤️ by Mr.S.Nanthish
+    </text>
+    <text x="92" y="67" fill="#6E6E73" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="12.5" font-weight="500">
+      Creator &amp; Maintainer of ShardDrive  •  @nanthishvaran17
+    </text>
+
+    <!-- Right Apple Pill CTA -->
+    <rect x="572" y="33" width="160" height="34" rx="17" fill="#E8F2FF" stroke="#C5DFFF" stroke-width="1"/>
+    <text x="652" y="54" text-anchor="middle" fill="#0071E3" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif" font-size="12" font-weight="600">
+      GitHub Profile →
+    </text>
+  </g>
+</svg>
