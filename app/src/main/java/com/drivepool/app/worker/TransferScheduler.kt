@@ -199,8 +199,45 @@ class TransferScheduler(
         )
     }
 
+    fun syncPeriodicRebalance(enabled: Boolean) {
+        if (!enabled) {
+            workManager.cancelUniqueWork(PERIODIC_REBALANCE_WORK)
+            return
+        }
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.UNMETERED)
+            .setRequiresCharging(true)
+            .build()
+        val periodic = PeriodicWorkRequestBuilder<RebalanceWorker>(12, TimeUnit.HOURS)
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        workManager.enqueueUniquePeriodicWork(
+            PERIODIC_REBALANCE_WORK,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            periodic
+        )
+    }
+
+    fun runRebalanceNow() {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val oneTime = OneTimeWorkRequestBuilder<RebalanceWorker>()
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        workManager.enqueueUniqueWork(
+            IMMEDIATE_REBALANCE_WORK,
+            ExistingWorkPolicy.REPLACE,
+            oneTime
+        )
+    }
+
     companion object {
         private const val PERIODIC_BACKUP_WORK = "drivepool_periodic_backup"
         private const val IMMEDIATE_BACKUP_WORK = "drivepool_immediate_backup"
+        private const val PERIODIC_REBALANCE_WORK = "drivepool_periodic_rebalance"
+        private const val IMMEDIATE_REBALANCE_WORK = "drivepool_immediate_rebalance"
     }
 }

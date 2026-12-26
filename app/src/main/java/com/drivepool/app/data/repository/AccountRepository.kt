@@ -133,7 +133,7 @@ class AccountRepository(
      */
     suspend fun removeAccount(accountId: String) {
         tokenVault.removeTokens(accountId)
-        virtualTreeDao.deleteFilesOwnedOnlyByAccount(accountId)
+        virtualTreeDao.unlinkAccountFromIndex(accountId)
         accountDao.deleteById(accountId)
     }
 

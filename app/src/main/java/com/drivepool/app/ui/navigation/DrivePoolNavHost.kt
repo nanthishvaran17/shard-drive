@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -18,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -26,13 +28,17 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.drivepool.app.DrivePoolApp
+import com.drivepool.app.ui.components.DrivePoolBrandHeader
 import com.drivepool.app.ui.screens.accounts.AccountsScreen
 import com.drivepool.app.ui.screens.accounts.AccountsViewModel
 import com.drivepool.app.ui.screens.backup.BackupScreen
 import com.drivepool.app.ui.screens.backup.BackupViewModel
 import com.drivepool.app.ui.screens.files.FilesScreen
 import com.drivepool.app.ui.screens.files.FilesViewModel
+import com.drivepool.app.ui.screens.lock.LockScreen
 import com.drivepool.app.ui.screens.preview.FilePreviewScreen
+import com.drivepool.app.ui.screens.tools.ToolsScreen
+import com.drivepool.app.ui.screens.tools.ToolsViewModel
 import com.drivepool.app.ui.screens.transfers.TransfersScreen
 import com.drivepool.app.ui.screens.transfers.TransfersViewModel
 
@@ -40,6 +46,7 @@ private object Routes {
     const val FILES = "files"
     const val BACKUP = "backup"
     const val TRANSFERS = "transfers"
+    const val TOOLS = "tools"
     const val ACCOUNTS = "accounts"
     const val PREVIEW = "preview/{fileId}/{fileName}/{mimeType}/{size}"
 
@@ -50,6 +57,17 @@ private object Routes {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
+    val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
+    val securitySettings by container.appLockManager.settings.collectAsStateWithLifecycle()
+
+    if (isLocked) {
+        LockScreen(
+            appLockManager = container.appLockManager,
+            biometricEnabled = securitySettings.biometricEnabled
+        )
+        return
+    }
+
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -59,6 +77,7 @@ fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
         Routes.FILES,
         Routes.BACKUP,
         Routes.TRANSFERS,
+        Routes.TOOLS,
         Routes.ACCOUNTS
     )
 
@@ -83,6 +102,13 @@ fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
             container.transferScheduler
         )
     )
+    val toolsVm: ToolsViewModel = viewModel(
+        factory = ToolsViewModel.Factory(
+            container.storagePoolRepository,
+            container.appLockManager,
+            container.transferScheduler
+        )
+    )
     val accountsVm: AccountsViewModel = viewModel(
         factory = AccountsViewModel.Factory(container.accountRepository)
     )
@@ -92,13 +118,16 @@ fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
             if (showChrome) {
                 TopAppBar(
                     title = {
-                        Text(
-                            when (currentRoute) {
-                                Routes.BACKUP -> "Photo & Video Backup"
-                                Routes.TRANSFERS -> "Transfers"
-                                Routes.ACCOUNTS -> "Connected Accounts"
-                                else -> "DrivePool"
-                            }
+                        val subtitle = when (currentRoute) {
+                            Routes.BACKUP -> "Photo & Video Backup"
+                            Routes.TRANSFERS -> "Background Transfers"
+                            Routes.TOOLS -> "Pool Tools & Security"
+                            Routes.ACCOUNTS -> "Connected Accounts"
+                            else -> "Unified Multi-Drive Storage"
+                        }
+                        DrivePoolBrandHeader(
+                            title = "DrivePool",
+                            subtitle = subtitle
                         )
                     }
                 )
@@ -121,9 +150,7 @@ fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
                     NavigationBarItem(
                         selected = currentRoute == Routes.BACKUP,
                         onClick = {
-                            navController.navigate(Routes.BACKUP) {
-                                launchSingleTop = true
-                            }
+                            navController.navigate(Routes.BACKUP) { launchSingleTop = true }
                         },
                         icon = { Icon(Icons.Default.Backup, contentDescription = null) },
                         label = { Text("Backup") }
@@ -131,19 +158,23 @@ fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
                     NavigationBarItem(
                         selected = currentRoute == Routes.TRANSFERS,
                         onClick = {
-                            navController.navigate(Routes.TRANSFERS) {
-                                launchSingleTop = true
-                            }
+                            navController.navigate(Routes.TRANSFERS) { launchSingleTop = true }
                         },
                         icon = { Icon(Icons.Default.SwapVert, contentDescription = null) },
                         label = { Text("Transfers") }
                     )
                     NavigationBarItem(
+                        selected = currentRoute == Routes.TOOLS,
+                        onClick = {
+                            navController.navigate(Routes.TOOLS) { launchSingleTop = true }
+                        },
+                        icon = { Icon(Icons.Default.Build, contentDescription = null) },
+                        label = { Text("Tools") }
+                    )
+                    NavigationBarItem(
                         selected = currentRoute == Routes.ACCOUNTS,
                         onClick = {
-                            navController.navigate(Routes.ACCOUNTS) {
-                                launchSingleTop = true
-                            }
+                            navController.navigate(Routes.ACCOUNTS) { launchSingleTop = true }
                         },
                         icon = { Icon(Icons.Default.AccountCircle, contentDescription = null) },
                         label = { Text("Accounts") }
@@ -166,9 +197,7 @@ fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
                         )
                     },
                     onGoToAccounts = {
-                        navController.navigate(Routes.ACCOUNTS) {
-                            launchSingleTop = true
-                        }
+                        navController.navigate(Routes.ACCOUNTS) { launchSingleTop = true }
                     }
                 )
             }
@@ -179,6 +208,10 @@ fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
 
             composable(Routes.TRANSFERS) {
                 TransfersScreen(viewModel = transfersVm)
+            }
+
+            composable(Routes.TOOLS) {
+                ToolsScreen(viewModel = toolsVm)
             }
 
             composable(Routes.ACCOUNTS) {

@@ -40,4 +40,11 @@ data class PoolSummary(
 
     val usedPercent: Int
         get() = (usedFraction * 100f).toInt()
+
+    val isLowSpaceAlert: Boolean
+        get() = accountCount > 0 && totalBytes > 0L && usedFraction >= LOW_SPACE_THRESHOLD
+
+    companion object {
+        const val LOW_SPACE_THRESHOLD = 0.85f
+    }
 }

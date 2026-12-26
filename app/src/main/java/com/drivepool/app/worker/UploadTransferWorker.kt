@@ -41,10 +41,12 @@ class UploadTransferWorker(
 
         return try {
             var lastReportedPct = -1
+            val defaultRedundancy = container.appLockManager.settings.value.defaultRedundancyCopies
             val uploaded = container.storagePoolRepository.uploadFromUri(
                 targetFolderId = targetFolderId,
                 sourceUri = Uri.parse(sourceUriStr),
-                existingJobId = jobId
+                existingJobId = jobId,
+                desiredRedundancyCopies = defaultRedundancy
             ) { written, total ->
                 val pct = if (total > 0L) ((written * 100L) / total).toInt().coerceIn(0, 100) else 0
                 if (pct != lastReportedPct && (pct % 5 == 0 || pct == 100)) {

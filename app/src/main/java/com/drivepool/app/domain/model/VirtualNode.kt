@@ -27,6 +27,7 @@ sealed interface VirtualNode {
         val sha256Checksum: String,
         val isChunked: Boolean,
         val chunkCount: Int,
+        val redundancyCopies: Int,
         val ownerAccountId: String?,
         val ownerAccountEmail: String?,
         val ownerAccountStatus: AccountStatus?,

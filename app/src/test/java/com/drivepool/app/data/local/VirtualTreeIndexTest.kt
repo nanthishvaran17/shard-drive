@@ -113,7 +113,7 @@ class VirtualTreeIndexTest {
             listOf(FilePlacementEntity(fileId = "f1", accountId = "acc-1", driveFileId = "d1", chunkSize = 10L, chunkChecksum = "h1"))
         )
 
-        db.virtualTreeDao().deleteFilesOwnedOnlyByAccount("acc-1")
+        db.virtualTreeDao().unlinkAccountFromIndex("acc-1")
         db.accountDao().deleteById("acc-1")
 
         assertThat(db.virtualTreeDao().getFileById("f1")).isNull()
@@ -182,5 +182,69 @@ class VirtualTreeIndexTest {
         assertThat(job.activeSessionUri).isEqualTo("https://www.googleapis.com/upload/session/abc")
         assertThat(job.bytesTransferred).isEqualTo(4_000L)
         assertThat(job.totalChunks).isEqualTo(2)
+    }
+
+    @Test
+    fun `search finds files by name and mime type and duplicate query groups matching checksums`() = runTest {
+        db.accountDao().upsert(AccountEntity("acc-1", "a@gmail.com", "A", 1000L, 100L, 900L))
+        db.accountDao().upsert(AccountEntity("acc-2", "b@gmail.com", "B", 1000L, 100L, 900L))
+
+        db.virtualTreeDao().insertFileWithPlacements(
+            VirtualFileEntity("f1", VirtualFolderEntity.ROOT_FOLDER_ID, "trip.jpg", "/trip.jpg", "image/jpeg", 500L, "dup-hash", createdAt = 1L, updatedAt = 10L),
+            listOf(FilePlacementEntity(fileId = "f1", accountId = "acc-1", driveFileId = "d1", chunkSize = 500L, chunkChecksum = "dup-hash"))
+        )
+        db.virtualTreeDao().insertFileWithPlacements(
+            VirtualFileEntity("f2", VirtualFolderEntity.ROOT_FOLDER_ID, "trip_copy.jpg", "/trip_copy.jpg", "image/jpeg", 500L, "dup-hash", createdAt = 2L, updatedAt = 20L),
+            listOf(FilePlacementEntity(fileId = "f2", accountId = "acc-2", driveFileId = "d2", chunkSize = 500L, chunkChecksum = "dup-hash"))
+        )
+        db.virtualTreeDao().insertFileWithPlacements(
+            VirtualFileEntity("f3", VirtualFolderEntity.ROOT_FOLDER_ID, "notes.pdf", "/notes.pdf", "application/pdf", 300L, "unique-hash", createdAt = 3L, updatedAt = 30L),
+            listOf(FilePlacementEntity(fileId = "f3", accountId = "acc-1", driveFileId = "d3", chunkSize = 300L, chunkChecksum = "unique-hash"))
+        )
+
+        val imageSearch = db.virtualTreeDao().searchFiles("trip", "image/").first()
+        assertThat(imageSearch.map { it.file.fileId }).containsExactly("f2", "f1").inOrder()
+
+        val pdfSearch = db.virtualTreeDao().searchFiles("", "application/pdf").first()
+        assertThat(pdfSearch.map { it.file.fileId }).containsExactly("f3")
+
+        val duplicates = db.virtualTreeDao().observeDuplicateFiles().first()
+        assertThat(duplicates.map { it.file.fileId }).containsExactly("f1", "f2").inOrder()
+    }
+
+    @Test
+    fun `unlinking one account preserves redundant file copies on surviving accounts`() = runTest {
+        db.accountDao().upsert(AccountEntity("acc-1", "a@gmail.com", "A", 1000L, 100L, 900L))
+        db.accountDao().upsert(AccountEntity("acc-2", "b@gmail.com", "B", 1000L, 100L, 900L))
+
+        db.virtualTreeDao().insertFileWithPlacements(
+            VirtualFileEntity(
+                fileId = "important-1",
+                folderId = VirtualFolderEntity.ROOT_FOLDER_ID,
+                name = "passport.pdf",
+                virtualPath = "/passport.pdf",
+                mimeType = "application/pdf",
+                totalSize = 200L,
+                sha256Checksum = "hash-p",
+                redundancyCopies = 2,
+                createdAt = 1L,
+                updatedAt = 1L
+            ),
+            listOf(
+                FilePlacementEntity(fileId = "important-1", accountId = "acc-1", driveFileId = "d1", chunkSize = 200L, chunkChecksum = "hash-p", copyIndex = 0),
+                FilePlacementEntity(fileId = "important-1", accountId = "acc-2", driveFileId = "d2", chunkSize = 200L, chunkChecksum = "hash-p", copyIndex = 1)
+            )
+        )
+
+        db.virtualTreeDao().unlinkAccountFromIndex("acc-1")
+
+        val survivingFile = db.virtualTreeDao().getFileById("important-1")
+        assertThat(survivingFile).isNotNull()
+        assertThat(survivingFile!!.redundancyCopies).isEqualTo(1)
+
+        val survivingPlacements = db.virtualTreeDao().getPlacementsForFile("important-1")
+        assertThat(survivingPlacements).hasSize(1)
+        assertThat(survivingPlacements[0].accountId).isEqualTo("acc-2")
+        assertThat(survivingPlacements[0].copyIndex).isEqualTo(0)
     }
 }

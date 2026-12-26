@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.drivepool.app.data.local.entity.VirtualFolderEntity
 import com.drivepool.app.data.repository.AccountRepository
+import com.drivepool.app.data.repository.FileTypeFilter
 import com.drivepool.app.data.repository.StoragePoolRepository
 import com.drivepool.app.domain.model.PoolSummary
 import com.drivepool.app.domain.model.VirtualNode
@@ -25,11 +26,17 @@ data class FilesUiState(
     val nodes: List<VirtualNode> = emptyList(),
     val allFolders: List<VirtualNode.Folder> = emptyList(),
     val poolSummary: PoolSummary = PoolSummary(0, 0, 0L, 0L, 0L),
+    val searchQuery: String = "",
+    val typeFilter: FileTypeFilter = FileTypeFilter.ALL,
+    val searchResults: List<VirtualNode.FileItem> = emptyList(),
     val transferProgress: Float? = null,
     val transferLabel: String? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null
-)
+) {
+    val isSearchActive: Boolean
+        get() = searchQuery.isNotBlank() || typeFilter != FileTypeFilter.ALL
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FilesViewModel(
@@ -40,6 +47,8 @@ class FilesViewModel(
 
     private val currentFolderId = MutableStateFlow(VirtualFolderEntity.ROOT_FOLDER_ID)
     private val breadcrumbs = MutableStateFlow<List<VirtualFolderEntity>>(emptyList())
+    private val searchQuery = MutableStateFlow("")
+    private val typeFilter = MutableStateFlow(FileTypeFilter.ALL)
     private val transferProgress = MutableStateFlow<Float?>(null)
     private val transferLabel = MutableStateFlow<String?>(null)
     private val statusMessage = MutableStateFlow<String?>(null)
@@ -50,12 +59,20 @@ class FilesViewModel(
         poolRepository.observeFolderContents(folderId)
     }
 
+    private val searchFlow = combine(searchQuery, typeFilter) { q, filter -> q to filter }
+        .flatMapLatest { (q, filter) ->
+            poolRepository.searchFiles(q, filter)
+        }
+
     val uiState: StateFlow<FilesUiState> = combine(
         currentFolderId,
         breadcrumbs,
         nodesFlow,
         poolRepository.observeAllFolders(),
         accountRepository.observePoolSummary(),
+        searchQuery,
+        typeFilter,
+        searchFlow,
         transferProgress,
         transferLabel,
         statusMessage,
@@ -68,10 +85,13 @@ class FilesViewModel(
             nodes = values[2] as List<VirtualNode>,
             allFolders = values[3] as List<VirtualNode.Folder>,
             poolSummary = values[4] as PoolSummary,
-            transferProgress = values[5] as Float?,
-            transferLabel = values[6] as String?,
-            statusMessage = values[7] as String?,
-            errorMessage = values[8] as String?
+            searchQuery = values[5] as String,
+            typeFilter = values[6] as FileTypeFilter,
+            searchResults = values[7] as List<VirtualNode.FileItem>,
+            transferProgress = values[8] as Float?,
+            transferLabel = values[9] as String?,
+            statusMessage = values[10] as String?,
+            errorMessage = values[11] as String?
         )
     }.stateIn(
         scope = viewModelScope,
@@ -79,11 +99,24 @@ class FilesViewModel(
         initialValue = FilesUiState()
     )
 
+    fun setSearchQuery(query: String) {
+        searchQuery.value = query
+    }
+
+    fun setTypeFilter(filter: FileTypeFilter) {
+        typeFilter.value = filter
+    }
+
     fun openFolder(folderId: String) {
         currentFolderId.value = folderId
     }
 
     fun navigateUp(): Boolean {
+        if (uiState.value.isSearchActive) {
+            searchQuery.value = ""
+            typeFilter.value = FileTypeFilter.ALL
+            return true
+        }
         val trail = breadcrumbs.value
         if (trail.size <= 1) return false
         currentFolderId.value = trail[trail.size - 2].folderId
@@ -129,6 +162,23 @@ class FilesViewModel(
                 statusMessage.value = "Download started in background. See notification or Transfers tab."
             } catch (err: Exception) {
                 errorMessage.value = err.message ?: "Unable to queue download."
+            }
+        }
+    }
+
+    fun setFileRedundancy(file: VirtualNode.FileItem, copies: Int) {
+        viewModelScope.launch {
+            errorMessage.value = null
+            transferLabel.value = "Replicating ${file.name} ($copies copies)..."
+            transferProgress.value = 0.5f
+            try {
+                val actual = poolRepository.addRedundancyCopies(file.id, copies)
+                statusMessage.value = "${file.name} now has $actual copy/copies across accounts."
+            } catch (err: Exception) {
+                errorMessage.value = err.message ?: "Unable to add redundancy copies."
+            } finally {
+                transferProgress.value = null
+                transferLabel.value = null
             }
         }
     }

@@ -22,8 +22,12 @@ import com.drivepool.app.domain.model.AccountStatus
 import com.drivepool.app.domain.model.AccountStorage
 import com.drivepool.app.domain.model.PoolError
 import com.drivepool.app.domain.model.VirtualNode
+import com.drivepool.app.domain.model.formatBytes
 import com.drivepool.app.domain.planner.AccountPicker
 import com.drivepool.app.domain.planner.ChunkPlanner
+import com.drivepool.app.domain.planner.RebalancePlanner
+import com.drivepool.app.domain.planner.RedundancyPlanner
+import com.drivepool.app.worker.TransferNotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -36,10 +40,28 @@ import java.io.File
 import java.io.OutputStream
 import java.util.UUID
 
+enum class FileTypeFilter(val label: String, val mimePrefix: String) {
+    ALL("All", ""),
+    IMAGES("Images", "image/"),
+    VIDEOS("Videos", "video/"),
+    AUDIO("Audio", "audio/"),
+    PDF("PDF", "application/pdf"),
+    TEXT("Text", "text/")
+}
+
+data class DuplicateGroup(
+    val sha256Checksum: String,
+    val fileSize: Long,
+    val files: List<VirtualNode.FileItem>
+) {
+    val wastedBytes: Long
+        get() = (files.size - 1).coerceAtLeast(0) * fileSize
+}
+
 /**
  * Coordinates the single virtual folder tree across all connected accounts,
- * automatic account picking and chunk splitting on upload, resumable transfer tracking,
- * and transparent chunk reassembly on download.
+ * account picking, chunk splitting, redundancy copies + failover, search,
+ * duplicate detection, and smart rebalancing.
  */
 class StoragePoolRepository(
     private val context: Context,
@@ -48,7 +70,9 @@ class StoragePoolRepository(
     private val transferDao: TransferDao,
     private val driveClient: AccountDriveClient,
     private val accountPicker: AccountPicker = AccountPicker(),
-    private val chunkPlanner: ChunkPlanner = ChunkPlanner()
+    private val chunkPlanner: ChunkPlanner = ChunkPlanner(),
+    private val redundancyPlanner: RedundancyPlanner = RedundancyPlanner(),
+    private val rebalancePlanner: RebalancePlanner = RebalancePlanner()
 ) {
     private val manifestJson = Json { prettyPrint = true }
 
@@ -88,6 +112,28 @@ class StoragePoolRepository(
             folderNodes + fileNodes
         }
     }
+
+    fun searchFiles(query: String, typeFilter: FileTypeFilter): Flow<List<VirtualNode.FileItem>> =
+        virtualTreeDao.searchFiles(query.trim(), typeFilter.mimePrefix)
+            .map { list -> list.map { it.toDomain() } }
+
+    fun observeDuplicateGroups(): Flow<List<DuplicateGroup>> =
+        virtualTreeDao.observeDuplicateFiles().map { rows ->
+            rows.map { it.toDomain() }
+                .groupBy { it.sha256Checksum }
+                .mapNotNull { (hash, files) ->
+                    if (files.size > 1) {
+                        DuplicateGroup(
+                            sha256Checksum = hash,
+                            fileSize = files.first().totalSize,
+                            files = files
+                        )
+                    } else {
+                        null
+                    }
+                }
+                .sortedByDescending { it.wastedBytes }
+        }
 
     fun observeAllFolders(): Flow<List<VirtualNode.Folder>> =
         virtualTreeDao.observeAllFolders().map { list ->
@@ -203,12 +249,12 @@ class StoragePoolRepository(
         val file = virtualTreeDao.getFileById(fileId) ?: return
         val placements = virtualTreeDao.getPlacementsForFile(fileId)
         val now = System.currentTimeMillis()
+        val copy0Count = placements.count { it.copyIndex == 0 }.coerceAtLeast(1)
 
-        // Single-account files are renamed in Drive too; chunked parts keep part suffixes updated
         for (placement in placements) {
             val account = accountDao.getById(placement.accountId) ?: continue
             val remoteName = if (file.isChunked) {
-                "$trimmed.part${placement.chunkIndex + 1}of${placements.size}"
+                "$trimmed.part${placement.chunkIndex + 1}of$copy0Count"
             } else {
                 trimmed
             }
@@ -216,10 +262,11 @@ class StoragePoolRepository(
                 driveClient.renameFile(account.accountId, account.email, placement.driveFileId, remoteName)
             } catch (err: PoolError.AccountSignedOut) {
                 accountDao.updateStatus(account.accountId, AccountStatus.NEEDS_REAUTH.name, err.message, now)
-                throw err
+                // If file has redundant copies on other accounts, don't fail completely unless copy 0 failed and no others exist
+                if (placements.size == 1) throw err
             } catch (err: PoolError.Offline) {
                 accountDao.updateStatus(account.accountId, AccountStatus.OFFLINE.name, err.message, now)
-                throw err
+                if (placements.size == 1) throw err
             }
         }
 
@@ -236,21 +283,20 @@ class StoragePoolRepository(
         virtualTreeDao.moveFile(fileId, targetFolderId, newPath, System.currentTimeMillis())
     }
 
-    /**
-     * Reads URI metadata (displayName, mimeType, size) without copying the full file yet.
-     */
     fun inspectUri(uri: Uri): UriMetadata = readUriMetadata(context.contentResolver, uri)
 
     /**
-     * Uploads a local Android content URI using [ChunkPlanner]:
-     * - Single-account upload when one account can hold the full file.
-     * - Multi-account chunked split upload when the file exceeds any single account's free space.
-     * Persists resumable session URIs and progress in [transferDao].
+     * Uploads a local Android content URI:
+     * - If [desiredRedundancyCopies] > 1 and the file fits on single accounts, uploads up to 2 or 3
+     *   copies onto distinct Google accounts.
+     * - Otherwise uses [ChunkPlanner] for single-account or multi-account split upload.
+     * - Triggers an 85%+ low-space alert notification if the pool crosses 85% full.
      */
     suspend fun uploadFromUri(
         targetFolderId: String,
         sourceUri: Uri,
         existingJobId: String? = null,
+        desiredRedundancyCopies: Int = 1,
         onProgress: (bytesUploaded: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): VirtualFileEntity = withContext(Dispatchers.IO) {
         val parentFolder = virtualTreeDao.getFolderById(targetFolderId)
@@ -272,7 +318,7 @@ class StoragePoolRepository(
             val domainAccounts = accountEntities.map { it.toDomain() }
 
             val plan = chunkPlanner.planUpload(domainAccounts, fileSize)
-            val chunks: List<ChunkPlanner.ChunkAssignment> = when (plan) {
+            val baseChunks: List<ChunkPlanner.ChunkAssignment> = when (plan) {
                 is ChunkPlanner.PlanResult.SingleAccount -> listOf(
                     ChunkPlanner.ChunkAssignment(
                         chunkIndex = 0,
@@ -299,7 +345,16 @@ class StoragePoolRepository(
                     throw PoolError.InsufficientPoolSpace(fileSize, plan.totalAvailableBytes)
             }
 
-            val isChunked = chunks.size > 1
+            val isChunked = baseChunks.size > 1
+            val targetCopies = if (!isChunked && desiredRedundancyCopies > 1) {
+                when (val redPlan = redundancyPlanner.pickAccountsForCopies(domainAccounts, fileSize, desiredRedundancyCopies)) {
+                    is RedundancyPlanner.PlanResult.Selected -> redPlan.accounts
+                    RedundancyPlanner.PlanResult.NoEligibleAccounts -> emptyList()
+                }
+            } else {
+                emptyList()
+            }
+
             val nowStart = System.currentTimeMillis()
             transferDao.upsert(
                 TransferJobEntity(
@@ -311,7 +366,7 @@ class StoragePoolRepository(
                     totalBytes = fileSize,
                     bytesTransferred = existingJob?.bytesTransferred ?: 0L,
                     currentChunkIndex = existingJob?.currentChunkIndex ?: 0,
-                    totalChunks = chunks.size,
+                    totalChunks = baseChunks.size,
                     activeSessionUri = existingJob?.activeSessionUri,
                     activeAccountId = existingJob?.activeAccountId,
                     state = TransferState.RUNNING.name,
@@ -326,28 +381,17 @@ class StoragePoolRepository(
             val manifestEntries = mutableListOf<ChunkManifestEntry>()
             var completedPrefixBytes = 0L
 
-            for (chunk in chunks) {
+            // Primary upload (copyIndex = 0)
+            for (chunk in baseChunks) {
                 val accountEntity = accountDao.getById(chunk.accountId)
                     ?: throw PoolError.AccountSignedOut(chunk.accountId, chunk.accountEmail)
 
-                val driveFolderId = try {
-                    driveClient.ensureDrivePoolFolder(
-                        accountId = accountEntity.accountId,
-                        accountEmail = accountEntity.email,
-                        existingFolderId = accountEntity.drivePoolFolderId
-                    ).also { folderId ->
-                        if (accountEntity.drivePoolFolderId != folderId) {
-                            accountDao.updateDrivePoolFolderId(accountEntity.accountId, folderId)
-                        }
-                    }
-                } catch (err: PoolError) {
-                    markAccountError(accountEntity.accountId, err)
-                    markTransferError(jobId, completedPrefixBytes, chunk.chunkIndex, null, accountEntity.accountId, err)
-                    throw err
-                }
+                val driveFolderId = ensureDrivePoolFolderWithErrorHandling(
+                    accountEntity, jobId, completedPrefixBytes, chunk.chunkIndex
+                )
 
                 val remoteName = if (isChunked) {
-                    "${meta.displayName}.part${chunk.chunkIndex + 1}of${chunks.size}"
+                    "${meta.displayName}.part${chunk.chunkIndex + 1}of${baseChunks.size}"
                 } else {
                     meta.displayName
                 }
@@ -433,18 +477,7 @@ class StoragePoolRepository(
                     sha256 = chunkSha
                 )
 
-                // Update account quota estimate immediately
-                val newUsed = accountEntity.usedBytes + chunk.lengthBytes
-                val newFree = (accountEntity.freeBytes - chunk.lengthBytes).coerceAtLeast(0L)
-                accountDao.upsert(
-                    accountEntity.copy(
-                        usedBytes = newUsed,
-                        freeBytes = newFree,
-                        status = if (newFree == 0L) AccountStatus.QUOTA_FULL.name else AccountStatus.ACTIVE.name,
-                        lastSyncedAt = nowChunk,
-                        lastErrorMessage = null
-                    )
-                )
+                updateAccountUsageAfterUpload(accountEntity, chunk.lengthBytes, nowChunk)
 
                 transferDao.updateProgress(
                     jobId = jobId,
@@ -458,9 +491,46 @@ class StoragePoolRepository(
                 )
             }
 
-            // Store a human-readable recovery manifest in Drive when a file is split across accounts
-            if (isChunked && chunks.isNotEmpty()) {
-                val primaryAcc = accountDao.getById(chunks.first().accountId)
+            // Optional Phase 3 Redundancy copies (copyIndex = 1, 2) onto distinct accounts
+            var actualCopies = 1
+            if (!isChunked && targetCopies.size > 1) {
+                val primaryAccountId = baseChunks.first().accountId
+                val extraAccounts = targetCopies.filter { it.accountId != primaryAccountId }
+                for (extraAcc in extraAccounts) {
+                    val entity = accountDao.getById(extraAcc.accountId) ?: continue
+                    runCatching {
+                        val folderId = driveClient.ensureDrivePoolFolder(
+                            entity.accountId, entity.email, entity.drivePoolFolderId
+                        ).also { id ->
+                            if (entity.drivePoolFolderId != id) {
+                                accountDao.updateDrivePoolFolderId(entity.accountId, id)
+                            }
+                        }
+                        val copyDto = driveClient.uploadFile(
+                            accountId = entity.accountId,
+                            accountEmail = entity.email,
+                            parentDriveFolderId = folderId,
+                            localFile = tempFile,
+                            remoteFileName = meta.displayName,
+                            mimeType = meta.mimeType
+                        )
+                        placements += FilePlacementEntity(
+                            fileId = virtualFileId,
+                            accountId = entity.accountId,
+                            driveFileId = copyDto.id,
+                            chunkIndex = 0,
+                            chunkSize = fileSize,
+                            chunkChecksum = fullSha256,
+                            copyIndex = actualCopies
+                        )
+                        updateAccountUsageAfterUpload(entity, fileSize, System.currentTimeMillis())
+                        actualCopies++
+                    }
+                }
+            }
+
+            if (isChunked && baseChunks.isNotEmpty()) {
+                val primaryAcc = accountDao.getById(baseChunks.first().accountId)
                 val primaryFolder = primaryAcc?.drivePoolFolderId
                 if (primaryAcc != null && !primaryFolder.isNullOrBlank()) {
                     val manifest = SplitFileManifest(
@@ -494,7 +564,7 @@ class StoragePoolRepository(
                 totalSize = fileSize,
                 sha256Checksum = fullSha256,
                 isChunked = isChunked,
-                redundancyCopies = 1,
+                redundancyCopies = actualCopies,
                 createdAt = nowEnd,
                 updatedAt = nowEnd
             )
@@ -503,13 +573,15 @@ class StoragePoolRepository(
             transferDao.updateProgress(
                 jobId = jobId,
                 bytesTransferred = fileSize,
-                chunkIndex = chunks.size,
+                chunkIndex = baseChunks.size,
                 sessionUri = null,
                 accountId = null,
                 state = TransferState.COMPLETED.name,
                 errorMessage = null,
                 updatedAt = nowEnd
             )
+
+            checkAndNotifyLowSpaceAlert()
             onProgress(fileSize, fileSize)
             fileEntity
         } finally {
@@ -518,80 +590,242 @@ class StoragePoolRepository(
     }
 
     /**
-     * Downloads a file from whichever account(s) hold it. If the file was split into chunks across
-     * multiple accounts, downloads each chunk in order, verifies chunk checksums, and joins them.
+     * Adds redundant copies of an existing unchunked file up to [targetCopies] (2 or 3)
+     * across distinct active accounts.
+     */
+    suspend fun addRedundancyCopies(fileId: String, targetCopies: Int): Int = withContext(Dispatchers.IO) {
+        val clamped = targetCopies.coerceIn(1, 3)
+        val file = virtualTreeDao.getFileById(fileId) ?: error("File not found.")
+        if (file.isChunked) {
+            throw IllegalStateException("Redundancy copies are supported for non-split files.")
+        }
+        val existingPlacements = virtualTreeDao.getPlacementsForFile(fileId)
+        if (existingPlacements.size >= clamped) return@withContext existingPlacements.size
+
+        val existingAccountIds = existingPlacements.map { it.accountId }.toSet()
+        val domainAccounts = accountDao.getAll().map { it.toDomain() }
+        val needed = clamped - existingPlacements.size
+
+        val plan = redundancyPlanner.pickAccountsForCopies(
+            accounts = domainAccounts,
+            fileSizeBytes = file.totalSize,
+            desiredCopies = needed,
+            excludedAccountIds = existingAccountIds
+        )
+        val targets = when (plan) {
+            is RedundancyPlanner.PlanResult.Selected -> plan.accounts
+            RedundancyPlanner.PlanResult.NoEligibleAccounts ->
+                throw PoolError.PoolFull(file.totalSize, 0L)
+        }
+
+        val localCopy = downloadToCache(fileId)
+        var currentCopies = existingPlacements.size
+        val newPlacements = mutableListOf<FilePlacementEntity>()
+
+        for (target in targets) {
+            val entity = accountDao.getById(target.accountId) ?: continue
+            val driveFolderId = driveClient.ensureDrivePoolFolder(
+                entity.accountId, entity.email, entity.drivePoolFolderId
+            ).also { id ->
+                if (entity.drivePoolFolderId != id) {
+                    accountDao.updateDrivePoolFolderId(entity.accountId, id)
+                }
+            }
+            val uploaded = driveClient.uploadFile(
+                accountId = entity.accountId,
+                accountEmail = entity.email,
+                parentDriveFolderId = driveFolderId,
+                localFile = localCopy,
+                remoteFileName = file.name,
+                mimeType = file.mimeType
+            )
+            newPlacements += FilePlacementEntity(
+                fileId = file.fileId,
+                accountId = entity.accountId,
+                driveFileId = uploaded.id,
+                chunkIndex = 0,
+                chunkSize = file.totalSize,
+                chunkChecksum = file.sha256Checksum,
+                copyIndex = currentCopies
+            )
+            updateAccountUsageAfterUpload(entity, file.totalSize, System.currentTimeMillis())
+            currentCopies++
+        }
+
+        if (newPlacements.isNotEmpty()) {
+            virtualTreeDao.insertPlacements(newPlacements)
+            virtualTreeDao.updateRedundancyCopies(fileId, currentCopies, System.currentTimeMillis())
+        }
+        currentCopies
+    }
+
+    /**
+     * Rebalances single-copy, non-chunked files from fuller accounts to emptier accounts safely:
+     * upload to destination -> update Room placement -> delete old Drive copy.
+     */
+    suspend fun rebalancePool(): Int = withContext(Dispatchers.IO) {
+        val domainAccounts = accountDao.getAll().map { it.toDomain() }
+        val candidates = virtualTreeDao.getRebalanceCandidateFiles().mapNotNull { summary ->
+            val owner = summary.ownerAccountId ?: return@mapNotNull null
+            RebalancePlanner.MovableFile(
+                fileId = summary.file.fileId,
+                fileName = summary.file.name,
+                sizeBytes = summary.file.totalSize,
+                ownerAccountId = owner
+            )
+        }
+
+        val moves = rebalancePlanner.planMoves(domainAccounts, candidates)
+        var movedCount = 0
+
+        for (move in moves) {
+            val fromAcc = accountDao.getById(move.fromAccountId) ?: continue
+            val toAcc = accountDao.getById(move.toAccountId) ?: continue
+            val placements = virtualTreeDao.getPlacementsForFile(move.fileId)
+            val sourcePlacement = placements.firstOrNull {
+                it.accountId == fromAcc.accountId && it.copyIndex == 0 && it.chunkIndex == 0
+            } ?: continue
+            val file = virtualTreeDao.getFileById(move.fileId) ?: continue
+
+            val tempFile = File.createTempFile("rebalance_", "_${file.name}", context.cacheDir)
+            try {
+                tempFile.outputStream().use { out ->
+                    driveClient.downloadFile(fromAcc.accountId, fromAcc.email, sourcePlacement.driveFileId, out)
+                }
+                if (file.sha256Checksum.isNotBlank()) {
+                    val hash = ChecksumUtil.sha256Hex(tempFile)
+                    if (!hash.equals(file.sha256Checksum, ignoreCase = true)) {
+                        continue
+                    }
+                }
+
+                val toFolderId = driveClient.ensureDrivePoolFolder(
+                    toAcc.accountId, toAcc.email, toAcc.drivePoolFolderId
+                ).also { id ->
+                    if (toAcc.drivePoolFolderId != id) {
+                        accountDao.updateDrivePoolFolderId(toAcc.accountId, id)
+                    }
+                }
+
+                val uploaded = driveClient.uploadFile(
+                    accountId = toAcc.accountId,
+                    accountEmail = toAcc.email,
+                    parentDriveFolderId = toFolderId,
+                    localFile = tempFile,
+                    remoteFileName = file.name,
+                    mimeType = file.mimeType
+                )
+
+                // Point local index to the new Drive file BEFORE deleting the old copy
+                virtualTreeDao.reassignPlacement(sourcePlacement.id, toAcc.accountId, uploaded.id)
+
+                val now = System.currentTimeMillis()
+                updateAccountUsageAfterUpload(toAcc, file.totalSize, now)
+
+                // Delete old copy on source account and restore source free quota
+                runCatching {
+                    driveClient.deleteFileConfirmed(fromAcc.accountId, fromAcc.email, sourcePlacement.driveFileId)
+                    val refreshedFrom = accountDao.getById(fromAcc.accountId) ?: fromAcc
+                    accountDao.upsert(
+                        refreshedFrom.copy(
+                            usedBytes = (refreshedFrom.usedBytes - file.totalSize).coerceAtLeast(0L),
+                            freeBytes = (refreshedFrom.freeBytes + file.totalSize).coerceAtMost(refreshedFrom.totalBytes),
+                            status = AccountStatus.ACTIVE.name,
+                            lastSyncedAt = now
+                        )
+                    )
+                }
+                movedCount++
+            } catch (err: PoolError) {
+                markAccountError(fromAcc.accountId, err)
+            } finally {
+                tempFile.delete()
+            }
+        }
+        movedCount
+    }
+
+    /**
+     * Downloads a file from whichever account(s) hold it.
+     * Supports automatic failover across redundancy copies (`copyIndex = 0, 1, 2`) if one account
+     * is offline or signed out, and sequential chunk reassembly for split files.
      */
     suspend fun downloadToCache(
         fileId: String,
         onProgress: (Float) -> Unit = {}
     ): File = withContext(Dispatchers.IO) {
         val file = virtualTreeDao.getFileById(fileId) ?: error("File not found in index.")
-        val placements = virtualTreeDao.getPlacementsForFile(fileId)
-            .filter { it.copyIndex == 0 }
-            .sortedBy { it.chunkIndex }
-        if (placements.isEmpty()) error("No Drive placement found for ${file.name}.")
+        val allPlacements = virtualTreeDao.getPlacementsForFile(fileId)
+        if (allPlacements.isEmpty()) error("No Drive placement found for ${file.name}.")
 
         val downloadsDir = File(context.cacheDir, "downloads").apply { mkdirs() }
         val safeName = file.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val destFile = File(downloadsDir, "${file.fileId}_$safeName")
 
-        val totalBytes = file.totalSize.coerceAtLeast(1L)
-        var downloadedSoFar = 0L
+        val copyGroups = allPlacements.groupBy { it.copyIndex }.toSortedMap()
+        var lastError: Exception? = null
 
-        try {
-            destFile.outputStream().use { joinedOut ->
-                for (placement in placements) {
-                    val account = accountDao.getById(placement.accountId)
-                        ?: throw PoolError.AccountSignedOut(placement.accountId, "Removed account")
+        for ((_, copyPlacements) in copyGroups) {
+            val orderedChunks = copyPlacements.sortedBy { it.chunkIndex }
+            val totalBytes = file.totalSize.coerceAtLeast(1L)
+            var downloadedSoFar = 0L
 
-                    val chunkTemp = File.createTempFile("chunk_${placement.chunkIndex}_", ".part", context.cacheDir)
-                    try {
-                        chunkTemp.outputStream().use { chunkOut ->
-                            driveClient.downloadFile(
-                                accountId = account.accountId,
-                                accountEmail = account.email,
-                                driveFileId = placement.driveFileId,
-                                outputStream = chunkOut
-                            ) { readInChunk, _ ->
-                                val aggregate = (downloadedSoFar + readInChunk).coerceAtMost(totalBytes)
-                                onProgress((aggregate.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+            try {
+                destFile.outputStream().use { joinedOut ->
+                    for (placement in orderedChunks) {
+                        val account = accountDao.getById(placement.accountId)
+                            ?: throw PoolError.AccountSignedOut(placement.accountId, "Removed account")
+
+                        val chunkTemp = File.createTempFile("chunk_${placement.chunkIndex}_", ".part", context.cacheDir)
+                        try {
+                            chunkTemp.outputStream().use { chunkOut ->
+                                driveClient.downloadFile(
+                                    accountId = account.accountId,
+                                    accountEmail = account.email,
+                                    driveFileId = placement.driveFileId,
+                                    outputStream = chunkOut
+                                ) { readInChunk, _ ->
+                                    val aggregate = (downloadedSoFar + readInChunk).coerceAtMost(totalBytes)
+                                    onProgress((aggregate.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+                                }
                             }
-                        }
-                        if (placement.chunkChecksum.isNotBlank()) {
-                            val actualChunkHash = ChecksumUtil.sha256Hex(chunkTemp)
-                            if (!actualChunkHash.equals(placement.chunkChecksum, ignoreCase = true)) {
-                                throw PoolError.ChecksumMismatch("${file.name} (part ${placement.chunkIndex + 1})")
+                            if (placement.chunkChecksum.isNotBlank()) {
+                                val actualChunkHash = ChecksumUtil.sha256Hex(chunkTemp)
+                                if (!actualChunkHash.equals(placement.chunkChecksum, ignoreCase = true)) {
+                                    throw PoolError.ChecksumMismatch("${file.name} (part ${placement.chunkIndex + 1})")
+                                }
                             }
+                            chunkTemp.inputStream().use { input -> input.copyTo(joinedOut) }
+                            downloadedSoFar += placement.chunkSize
+                        } finally {
+                            chunkTemp.delete()
                         }
-                        chunkTemp.inputStream().use { input -> input.copyTo(joinedOut) }
-                        downloadedSoFar += placement.chunkSize
-                    } finally {
-                        chunkTemp.delete()
+                    }
+                    joinedOut.flush()
+                }
+
+                if (file.sha256Checksum.isNotBlank()) {
+                    val actualFullHash = ChecksumUtil.sha256Hex(destFile)
+                    if (!actualFullHash.equals(file.sha256Checksum, ignoreCase = true)) {
+                        throw PoolError.ChecksumMismatch(file.name)
                     }
                 }
-                joinedOut.flush()
-            }
 
-            if (file.sha256Checksum.isNotBlank()) {
-                val actualFullHash = ChecksumUtil.sha256Hex(destFile)
-                if (!actualFullHash.equals(file.sha256Checksum, ignoreCase = true)) {
-                    throw PoolError.ChecksumMismatch(file.name)
+                onProgress(1f)
+                return@withContext destFile
+            } catch (err: PoolError) {
+                destFile.delete()
+                if (err !is PoolError.ChecksumMismatch && orderedChunks.size == 1) {
+                    markAccountError(orderedChunks.first().accountId, err)
                 }
+                lastError = err
+            } catch (err: Exception) {
+                destFile.delete()
+                lastError = err
             }
-
-            onProgress(1f)
-            destFile
-        } catch (err: PoolError) {
-            destFile.delete()
-            // Do not blindly mark a specific account if checksum mismatch happened locally
-            if (err !is PoolError.ChecksumMismatch && placements.size == 1) {
-                markAccountError(placements.first().accountId, err)
-            }
-            throw err
-        } catch (err: Exception) {
-            destFile.delete()
-            throw err
         }
+
+        throw lastError ?: IllegalStateException("Unable to download ${file.name}.")
     }
 
     suspend fun downloadToStream(
@@ -604,7 +838,7 @@ class StoragePoolRepository(
     }
 
     /**
-     * Deletes a file (and all of its chunks) from Google Drive and the local index.
+     * Deletes a file (and all of its chunks/copies) from Google Drive and the local index.
      * Caller MUST have obtained explicit user confirmation in the UI before calling this method.
      */
     suspend fun deleteFileConfirmed(fileId: String, confirmedByUser: Boolean) {
@@ -650,6 +884,60 @@ class StoragePoolRepository(
             deleteFileConfirmed(file.fileId, confirmedByUser = true)
         }
         virtualTreeDao.deleteFolderById(folderId)
+    }
+
+    private suspend fun ensureDrivePoolFolderWithErrorHandling(
+        accountEntity: AccountEntity,
+        jobId: String,
+        completedPrefixBytes: Long,
+        chunkIndex: Int
+    ): String {
+        return try {
+            driveClient.ensureDrivePoolFolder(
+                accountId = accountEntity.accountId,
+                accountEmail = accountEntity.email,
+                existingFolderId = accountEntity.drivePoolFolderId
+            ).also { folderId ->
+                if (accountEntity.drivePoolFolderId != folderId) {
+                    accountDao.updateDrivePoolFolderId(accountEntity.accountId, folderId)
+                }
+            }
+        } catch (err: PoolError) {
+            markAccountError(accountEntity.accountId, err)
+            markTransferError(jobId, completedPrefixBytes, chunkIndex, null, accountEntity.accountId, err)
+            throw err
+        }
+    }
+
+    private suspend fun updateAccountUsageAfterUpload(
+        accountEntity: AccountEntity,
+        addedBytes: Long,
+        timestamp: Long
+    ) {
+        val current = accountDao.getById(accountEntity.accountId) ?: accountEntity
+        val newUsed = current.usedBytes + addedBytes
+        val newFree = (current.freeBytes - addedBytes).coerceAtLeast(0L)
+        accountDao.upsert(
+            current.copy(
+                usedBytes = newUsed,
+                freeBytes = newFree,
+                status = if (newFree == 0L) AccountStatus.QUOTA_FULL.name else AccountStatus.ACTIVE.name,
+                lastSyncedAt = timestamp,
+                lastErrorMessage = null
+            )
+        )
+    }
+
+    private suspend fun checkAndNotifyLowSpaceAlert() {
+        val accounts = accountDao.getAll()
+        if (accounts.isEmpty()) return
+        val total = accounts.sumOf { it.totalBytes }
+        val used = accounts.sumOf { it.usedBytes }
+        val free = accounts.sumOf { it.freeBytes }
+        if (total > 0L && used.toFloat() / total.toFloat() >= 0.85f) {
+            val pct = ((used.toFloat() / total.toFloat()) * 100f).toInt()
+            TransferNotificationHelper.postLowSpaceAlert(context, pct, formatBytes(free))
+        }
     }
 
     private suspend fun updateDescendantPaths(
@@ -760,6 +1048,7 @@ class StoragePoolRepository(
             sha256Checksum = file.sha256Checksum,
             isChunked = file.isChunked,
             chunkCount = chunkCount.coerceAtLeast(1),
+            redundancyCopies = file.redundancyCopies,
             ownerAccountId = ownerAccountId,
             ownerAccountEmail = ownerEmail,
             ownerAccountStatus = ownerStatus?.let {

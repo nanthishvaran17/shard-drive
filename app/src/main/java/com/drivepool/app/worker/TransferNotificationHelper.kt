@@ -87,4 +87,19 @@ object TransferNotificationHelper {
             .build()
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
+
+    fun postLowSpaceAlert(
+        context: Context,
+        usedPercent: Int,
+        freeFormatted: String
+    ) {
+        postCompletionNotification(
+            context = context,
+            notificationId = LOW_SPACE_NOTIFICATION_ID,
+            title = "DrivePool storage is $usedPercent% full",
+            message = "Only $freeFormatted free across your pool. Add another Google account or review duplicates."
+        )
+    }
+
+    private const val LOW_SPACE_NOTIFICATION_ID = 42999
 }

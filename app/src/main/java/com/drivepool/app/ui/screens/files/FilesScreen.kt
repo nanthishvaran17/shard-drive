@@ -20,15 +20,23 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,16 +54,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drivepool.app.data.local.entity.VirtualFolderEntity
+import com.drivepool.app.data.repository.FileTypeFilter
 import com.drivepool.app.domain.model.AccountStatus
 import com.drivepool.app.domain.model.VirtualNode
 import com.drivepool.app.domain.model.formatBytes
 import com.drivepool.app.ui.components.ConfirmDeleteDialog
+import com.drivepool.app.ui.components.DrivePoolLogoMark
 import com.drivepool.app.ui.components.ErrorBanner
 import com.drivepool.app.ui.components.StorageMeterCard
 
@@ -67,15 +76,15 @@ fun FilesScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<VirtualNode?>(null) }
     var moveTarget by remember { mutableStateOf<VirtualNode?>(null) }
     var deleteTarget by remember { mutableStateOf<VirtualNode?>(null) }
+    var redundancyTarget by remember { mutableStateOf<VirtualNode.FileItem?>(null) }
     var downloadTarget by remember { mutableStateOf<VirtualNode.FileItem?>(null) }
 
-    BackHandler(enabled = state.currentFolderId != VirtualFolderEntity.ROOT_FOLDER_ID) {
+    BackHandler(enabled = state.isSearchActive || state.currentFolderId != VirtualFolderEntity.ROOT_FOLDER_ID) {
         viewModel.navigateUp()
     }
 
@@ -116,6 +125,41 @@ fun FilesScreen(
             StorageMeterCard(summary = state.poolSummary)
 
             Spacer(Modifier.height(10.dp))
+
+            // Cross-account Search & File Type Filter
+            OutlinedTextField(
+                value = state.searchQuery,
+                onValueChange = viewModel::setSearchQuery,
+                placeholder = { Text("Search across all accounts...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (state.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FileTypeFilter.entries.forEach { filter ->
+                    FilterChip(
+                        selected = state.typeFilter == filter,
+                        onClick = { viewModel.setTypeFilter(filter) },
+                        label = { Text(filter.label) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
 
             state.errorMessage?.let { msg ->
                 val isAccountAction = msg.contains("account", ignoreCase = true) ||
@@ -169,66 +213,103 @@ fun FilesScreen(
                 Spacer(Modifier.height(8.dp))
             }
 
-            // Breadcrumbs + New Folder button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            if (!state.isSearchActive) {
+                // Breadcrumbs + New Folder button
                 Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    state.breadcrumbs.forEachIndexed { idx, folder ->
-                        if (idx > 0) {
-                            Text(" / ", style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.breadcrumbs.forEachIndexed { idx, folder ->
+                            if (idx > 0) {
+                                Text(" / ", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Text(
+                                text = folder.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (idx == state.breadcrumbs.lastIndex) FontWeight.Bold else FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clickable { viewModel.openFolder(folder.folderId) }
+                                    .padding(vertical = 4.dp, horizontal = 2.dp)
+                            )
                         }
-                        Text(
-                            text = folder.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (idx == state.breadcrumbs.lastIndex) FontWeight.Bold else FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clickable { viewModel.openFolder(folder.folderId) }
-                                .padding(vertical = 4.dp, horizontal = 2.dp)
-                        )
+                    }
+
+                    OutlinedButton(onClick = { showNewFolderDialog = true }) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Folder")
                     }
                 }
-
-                OutlinedButton(onClick = { showNewFolderDialog = true }) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Folder")
-                }
+                Spacer(Modifier.height(8.dp))
+            } else {
+                Text(
+                    text = "Search results (${state.searchResults.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(6.dp))
             }
 
-            Spacer(Modifier.height(8.dp))
+            val displayedNodes: List<VirtualNode> =
+                if (state.isSearchActive) state.searchResults else state.nodes
 
-            if (state.nodes.isEmpty()) {
+            if (displayedNodes.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (state.poolSummary.accountCount == 0) {
-                            "Connect a Google account in Accounts, then upload files here."
-                        } else {
-                            "This folder is empty. Tap Upload or create a subfolder."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (!state.isSearchActive && state.poolSummary.accountCount == 0) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                DrivePoolLogoMark(size = 56.dp)
+                                Text(
+                                    text = "Welcome to DrivePool",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Combine multiple free 15 GB Google accounts into one unified storage space. Connect your first account to get started.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(onClick = onGoToAccounts) {
+                                    Text("Connect Google Account")
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = if (state.isSearchActive) {
+                                "No matching files found across your connected accounts."
+                            } else {
+                                "This folder is empty. Tap Upload or create a subfolder."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(state.nodes, key = { it.id }) { node ->
+                    items(displayedNodes, key = { it.id }) { node ->
                         VirtualNodeRow(
                             node = node,
+                            showPath = state.isSearchActive,
                             onClick = {
                                 when (node) {
                                     is VirtualNode.Folder -> viewModel.openFolder(node.id)
@@ -240,6 +321,9 @@ fun FilesScreen(
                                     downloadTarget = node
                                     saveAsLauncher.launch(node.name)
                                 }
+                            },
+                            onRedundancy = {
+                                if (node is VirtualNode.FileItem) redundancyTarget = node
                             },
                             onRename = { renameTarget = node },
                             onMove = { moveTarget = node },
@@ -292,6 +376,17 @@ fun FilesScreen(
         )
     }
 
+    redundancyTarget?.let { file ->
+        RedundancyCopiesDialog(
+            file = file,
+            onSelectCopies = { copies ->
+                viewModel.setFileRedundancy(file, copies)
+                redundancyTarget = null
+            },
+            onDismiss = { redundancyTarget = null }
+        )
+    }
+
     deleteTarget?.let { node ->
         val desc = when (node) {
             is VirtualNode.Folder ->
@@ -314,8 +409,10 @@ fun FilesScreen(
 @Composable
 private fun VirtualNodeRow(
     node: VirtualNode,
+    showPath: Boolean,
     onClick: () -> Unit,
     onDownload: () -> Unit,
+    onRedundancy: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit
@@ -336,7 +433,13 @@ private fun VirtualNodeRow(
             Icon(
                 imageVector = when (node) {
                     is VirtualNode.Folder -> Icons.Default.Folder
-                    is VirtualNode.FileItem -> Icons.AutoMirrored.Filled.InsertDriveFile
+                    is VirtualNode.FileItem -> when {
+                        node.mimeType.startsWith("image/") -> Icons.Default.Image
+                        node.mimeType.startsWith("video/") -> Icons.Default.VideoFile
+                        node.mimeType.startsWith("audio/") -> Icons.Default.AudioFile
+                        node.mimeType == "application/pdf" -> Icons.Default.PictureAsPdf
+                        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+                    }
                 },
                 contentDescription = null,
                 tint = when (node) {
@@ -359,13 +462,19 @@ private fun VirtualNodeRow(
                     } else {
                         node.ownerAccountEmail ?: "Unknown account"
                     }
+                    val copyBadge = if (node.redundancyCopies > 1) {
+                        " • ${node.redundancyCopies}x copies"
+                    } else {
+                        ""
+                    }
                     val statusSuffix = when (node.ownerAccountStatus) {
-                        AccountStatus.NEEDS_REAUTH -> " • Signed out"
+                        AccountStatus.NEEDS_REAUTH -> " • Signed out (failover if redundant)"
                         AccountStatus.OFFLINE -> " • Offline"
                         else -> ""
                     }
+                    val pathPrefix = if (showPath) "${node.virtualPath} • " else ""
                     Text(
-                        text = "${formatBytes(node.totalSize)} • $accountLabel$statusSuffix",
+                        text = "$pathPrefix${formatBytes(node.totalSize)} • $accountLabel$copyBadge$statusSuffix",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (node.ownerAccountStatus == AccountStatus.NEEDS_REAUTH) {
                             MaterialTheme.colorScheme.error
@@ -407,6 +516,15 @@ private fun VirtualNodeRow(
                                 onDownload()
                             }
                         )
+                        if (!node.isChunked) {
+                            DropdownMenuItem(
+                                text = { Text("Backup Copies (${node.redundancyCopies}x)") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRedundancy()
+                                }
+                            )
+                        }
                     }
                     DropdownMenuItem(
                         text = { Text("Rename") },
@@ -433,6 +551,45 @@ private fun VirtualNodeRow(
             }
         }
     }
+}
+
+@Composable
+private fun RedundancyCopiesDialog(
+    file: VirtualNode.FileItem,
+    onSelectCopies: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Redundancy for ${file.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Keep 1, 2, or 3 copies on different Google accounts so files stay accessible even if one account goes offline or is signed out.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                listOf(1, 2, 3).forEach { copies ->
+                    OutlinedButton(
+                        onClick = { onSelectCopies(copies) },
+                        enabled = copies > file.redundancyCopies,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (copies == file.redundancyCopies) {
+                                "$copies Copy / Copies (Current)"
+                            } else {
+                                "Ensure $copies Copies across distinct accounts"
+                            }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
 }
 
 @Composable

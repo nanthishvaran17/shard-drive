@@ -3,7 +3,9 @@ package com.drivepool.app.ui.screens.accounts
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,17 +13,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -36,9 +44,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drivepool.app.data.auth.AppSignatureUtil
 import com.drivepool.app.domain.model.AccountStatus
 import com.drivepool.app.domain.model.AccountStorage
 import com.drivepool.app.domain.model.formatBytes
@@ -46,13 +60,32 @@ import com.drivepool.app.ui.components.ConfirmDeleteDialog
 import com.drivepool.app.ui.components.ErrorBanner
 import com.drivepool.app.ui.components.StorageMeterCard
 
+private val AvatarPalette = listOf(
+    Color(0xFF1A73E8),
+    Color(0xFF0F9D58),
+    Color(0xFFE37400),
+    Color(0xFF9334E6),
+    Color(0xFFD93025)
+)
+
 @Composable
 fun AccountsScreen(
     viewModel: AccountsViewModel,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
     var pendingRemove by remember { mutableStateOf<AccountStorage?>(null) }
+    var showSetupGuide by remember(state.isOAuthConfigured) {
+        mutableStateOf(!state.isOAuthConfigured)
+    }
+    var copiedNotice by remember { mutableStateOf<String?>(null) }
+
+    val sha1 = remember(context) {
+        AppSignatureUtil.getSigningSha1(context) ?: "Unavailable"
+    }
 
     val authLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -74,21 +107,34 @@ fun AccountsScreen(
             StorageMeterCard(summary = state.summary)
         }
 
-        if (!state.isOAuthConfigured) {
-            item {
-                ErrorBanner(
-                    message = "OAuth Client ID is not configured. Add GOOGLE_OAUTH_CLIENT_ID=<your-android-client-id> in local.properties and rebuild.",
-                    onDismiss = {}
-                )
-            }
-        }
-
         state.errorMessage?.let { msg ->
             item {
                 ErrorBanner(
                     message = msg,
                     onDismiss = viewModel::dismissError
                 )
+            }
+        }
+
+        copiedNotice?.let { notice ->
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(notice, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { copiedNotice = null }) { Text("OK") }
+                    }
+                }
             }
         }
 
@@ -101,7 +147,8 @@ fun AccountsScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
                     onClick = {
@@ -112,7 +159,7 @@ fun AccountsScreen(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Add Google Account")
+                    Text("Connect Google Account")
                 }
 
                 OutlinedButton(
@@ -121,6 +168,29 @@ fun AccountsScreen(
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh quotas")
                 }
+
+                OutlinedButton(onClick = { showSetupGuide = !showSetupGuide }) {
+                    Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "OAuth setup help")
+                }
+            }
+        }
+
+        if (showSetupGuide) {
+            item {
+                OAuthSetupGuideCard(
+                    isConfigured = state.isOAuthConfigured,
+                    packageName = context.packageName,
+                    sha1 = sha1,
+                    onCopyPackage = {
+                        clipboard.setText(AnnotatedString(context.packageName))
+                        copiedNotice = "Copied package name: ${context.packageName}"
+                    },
+                    onCopySha1 = {
+                        clipboard.setText(AnnotatedString(sha1))
+                        copiedNotice = "Copied SHA-1 fingerprint."
+                    },
+                    onClose = { showSetupGuide = false }
+                )
             }
         }
 
@@ -129,21 +199,23 @@ fun AccountsScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "No accounts connected yet",
-                            style = MaterialTheme.typography.titleMedium
+                            text = "No Google accounts connected yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Sign in to one or more Google accounts (15 GB free each) to combine them into a single storage pool.",
+                            text = "Tap Connect Google Account above to sign in with your first Gmail account (15 GB free). Add 2 or 3 accounts to combine them into 30–45 GB in one place!",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
                 }
             }
         } else {
-            items(state.accounts, key = { it.accountId }) { account ->
+            itemsIndexed(state.accounts, key = { _, acc -> acc.accountId }) { index, account ->
                 AccountCard(
                     account = account,
+                    avatarColor = AvatarPalette[index % AvatarPalette.size],
                     onReauth = {
                         viewModel.createSignInIntent(account.email)?.let { authLauncher.launch(it) }
                     },
@@ -155,9 +227,9 @@ fun AccountsScreen(
 
     pendingRemove?.let { account ->
         ConfirmDeleteDialog(
-            title = "Remove Account?",
-            message = "Unlink ${account.email} from DrivePool? Your files stay safe inside Google Drive, but files held on this account will be removed from the local pool index.",
-            confirmLabel = "Remove",
+            title = "Disconnect Account?",
+            message = "Remove ${account.email} from DrivePool? Your files stay completely safe inside Google Drive under the DrivePool folder.",
+            confirmLabel = "Disconnect",
             onConfirm = {
                 viewModel.removeAccount(account.accountId)
                 pendingRemove = null
@@ -168,8 +240,104 @@ fun AccountsScreen(
 }
 
 @Composable
+private fun OAuthSetupGuideCard(
+    isConfigured: Boolean,
+    packageName: String,
+    sha1: String,
+    onCopyPackage: () -> Unit,
+    onCopySha1: () -> Unit,
+    onClose: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isConfigured) {
+                MaterialTheme.colorScheme.surfaceVariant
+            } else {
+                MaterialTheme.colorScheme.tertiaryContainer
+            }
+        )
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isConfigured) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = Color(0xFF0F9D58),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = if (isConfigured) "OAuth Ready • Setup Info" else "Quick Google Sign-In Setup",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                TextButton(onClick = onClose) { Text("Hide") }
+            }
+
+            Text(
+                text = "1. In Google Cloud Console, enable Google Drive API and add every Gmail you want to pool under OAuth Consent Screen -> Test users.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = "2. Create an Android OAuth Client ID using these exact values:",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Package: $packageName",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onCopyPackage) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Copy")
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "SHA-1: $sha1",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onCopySha1) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Copy")
+                }
+            }
+            if (!isConfigured) {
+                Text(
+                    text = "3. Paste GOOGLE_OAUTH_CLIENT_ID=...apps.googleusercontent.com in local.properties and rebuild the APK.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AccountCard(
     account: AccountStorage,
+    avatarColor: Color,
     onReauth: () -> Unit,
     onRemoveClick: () -> Unit
 ) {
@@ -186,28 +354,48 @@ private fun AccountCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = account.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = account.email,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(avatarColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = account.displayName.firstOrNull()?.uppercase() ?: "G",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = account.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = account.email,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 IconButton(onClick = onRemoveClick) {
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "Remove ${account.email}"
+                        contentDescription = "Disconnect ${account.email}"
                     )
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 progress = { usedFraction },
                 modifier = Modifier
@@ -222,7 +410,7 @@ private fun AccountCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${formatBytes(account.usedBytes)} used • ${formatBytes(account.freeBytes)} free",
+                    text = "${formatBytes(account.usedBytes)} used • ${formatBytes(account.freeBytes)} free of ${formatBytes(account.totalBytes)}",
                     style = MaterialTheme.typography.bodySmall
                 )
                 StatusChip(status = account.status)
@@ -235,7 +423,7 @@ private fun AccountCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
-                TextButton(onClick = onReauth) {
+                Button(onClick = onReauth) {
                     Text("Sign in again")
                 }
             } else if (account.status != AccountStatus.ACTIVE && !account.lastErrorMessage.isNullOrBlank()) {
