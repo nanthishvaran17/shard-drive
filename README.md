@@ -13,16 +13,32 @@
 <h3>Pool multiple Google Drive accounts into one unified virtual filesystem on Android.</h3>
 
 <p>
-  <b>ShardDrive</b> (app name <code>DrivePool</code>, package <code>com.drivepool.app</code>) aggregates free storage across all your connected Google Drive accounts, exposes them in a single Material 3 file explorer, and automatically splits oversized files into byte-range shards across accounts when no single Drive can hold them.
+  <b>ShardDrive</b> (app name <code>DrivePool</code>, package <code>com.drivepool.app</code>) unifies free storage across all your connected Google Drive accounts into a single Material 3 file explorer — with automatic byte-range sharding, 308 resumable slice recovery, multi-copy redundancy, smart quota rebalancing, and Keystore-backed security.
 </p>
 
-[How Sharding Works](#how-file-sharding--pooling-works) •
+[Core Capabilities](#core-capabilities) •
+[Sharding & Pooling](#how-file-sharding--pooling-works) •
+[Transfer Pipeline](#resumable-upload--reassembly-flow) •
 [Architecture](#system-architecture) •
-[Transfer Flow](#resumable-upload--reassembly-flow) •
-[Database Schema](#local-room-schema) •
-[Getting Started](#getting-started)
+[Schema](#local-room-schema) •
+[Setup](#getting-started)
 
 </div>
+
+---
+
+## Core Capabilities
+
+| Feature | How ShardDrive Handles It |
+| :--- | :--- |
+| **Unified Virtual Filesystem** | Browse folders & files across all linked Google Drives as one seamless tree backed by **Room v2** (`VirtualFolderEntity` + `VirtualFileEntity`). |
+| **Smart Byte-Range Sharding** | **`ChunkPlanner`** keeps a 5 MB safety buffer per Drive, fits small files on the best single account, and splits oversized files (`>= 1 MB` chunks) across multiple accounts. |
+| **Resumable 2 MB Slice Engine** | **`AccountDriveClient`** & **`UploadTransferWorker`** persist `activeSessionUri` in Room and recover seamlessly from `308 Resume Incomplete` responses. |
+| **Multi-Copy Redundancy** | **`RedundancyPlanner`** replicates critical files across **1×, 2×, or 3×** distinct active accounts for zero-single-point-of-failure durability. |
+| **Smart Pool Rebalancing** | **`RebalancePlanner`** & **`RebalanceWorker`** balance fill ratios across connected accounts automatically to prevent one Drive from filling up first. |
+| **Biometric + PIN App Lock** | **`AppLockManager`** protects access with biometric unlock and a 4–6 digit PIN stored as a salted SHA-256 hash inside Keystore-encrypted prefs. |
+| **Keystore OAuth 2.0 Vault** | **`KeystoreTokenVault`** secures AppAuth access & refresh tokens locally with **Android Keystore (`AES-256-GCM`)**. |
+| **Automated Media Backup** | **`PhotoBackupWorker`** scans selected folders with Wi-Fi / charging constraints and SHA-256 deduplication (`BackedUpMediaEntity`). |
 
 ---
 
@@ -32,29 +48,29 @@
 | :--- | :--- | :--- |
 | **Multi-Account Quota** | Siloed per account (15 GB each) | **Unified virtual pool** combining all linked Drives |
 | **Oversized Files** | Fails if a file exceeds one account's free space | **`ChunkPlanner`** splits files into byte-range shards across accounts |
-| **Interrupted Transfers** | Often restarts large uploads from zero | **2 MB slice resumable uploads** with `308 Resume Incomplete` recovery |
-| **Credential Security** | Plain/manual token handling | **Android Keystore (`AES-256-GCM`)** via `EncryptedSharedPreferences` |
-| **Remote Visibility** | Proprietary blobs hard to inspect | Organized inside a visible `DrivePool` folder in each Google Drive |
-| **Media Sync** | Separate per account | **Background `PhotoBackupWorker`** with Wi-Fi / charging constraints & SHA-256 tracking |
+| **Interrupted Transfers** | Restarts large uploads from zero | **2 MB slice resumable uploads** with `308 Resume Incomplete` recovery |
+| **Data Durability** | Single-account copy only | **Configurable 1×–3× redundancy** + **smart account rebalancing** |
+| **App & Token Security** | Basic token storage | **Keystore AES-256-GCM** + **Biometric & Salted-PIN App Lock** |
+| **Remote Visibility** | Proprietary blobs hard to inspect | Cleanly organized inside a visible `DrivePool` folder in each Google Drive |
 
 ---
 
 ## How File Sharding & Pooling Works
 
-When you upload a file, **`ChunkPlanner`** evaluates every active connected account (keeping a **5 MB safety buffer** per Drive) and picks the optimal strategy:
+When a file is queued for upload, **`ChunkPlanner`** evaluates every active account (reserving a **5 MB safety buffer**) and selects the optimal placement plan:
 
 ```mermaid
 flowchart LR
-    A["Local File\n(e.g. Video / Archive)"] --> B{"ChunkPlanner\n(5 MB safety buffer)"}
+    A["Local File<br/>Video or Archive"] --> B{"ChunkPlanner<br/>5 MB Safety Buffer"}
 
-    B -->|"Single active account\nhas enough free space"| C["SingleAccount Plan\nPick largest eligible Drive"]
-    B -->|"No single account fits,\nbut combined pool >= file size"| D["MultiAccountSplit Plan\nSlice into >= 1 MB byte-range chunks"]
-    B -->|"Combined usable space\n< file size"| E["InsufficientPoolSpace\nClear error before upload"]
+    B -->|"Single account fits"| C["SingleAccount Plan<br/>Pick largest eligible Drive"]
+    B -->|"Pool fits combined"| D["MultiAccountSplit Plan<br/>Slice into >= 1 MB shards"]
+    B -->|"Pool space too low"| E["InsufficientPoolSpace<br/>Fail fast before upload"]
 
-    C --> F["AccountDriveClient\n2 MB Resumable Slices"]
-    D --> G["Account A: Offset 0..N\nAccount B: Offset N..M\nAccount C: Offset M..End"]
+    C --> F["AccountDriveClient<br/>2 MB Resumable Slices"]
+    D --> G["Drive A: 0..N<br/>Drive B: N..M<br/>Drive C: M..End"]
 
-    F --> H[("Room Virtual Index\nVirtualFile + FilePlacement")]
+    F --> H[("Room Virtual Index<br/>VirtualFile + Placement")]
     G --> H
 
     style A fill:#FFFFFF,stroke:#D2D2D7,color:#1D1D1F
@@ -69,6 +85,16 @@ flowchart LR
 
 ---
 
+## Resumable Upload & Reassembly Flow
+
+Every chunk upload tracks its Google Drive resumable session URI in Room (`TransferJobEntity`), so network drops or rate limits resume from the last committed byte instead of starting over:
+
+<div align="center">
+  <img src="docs/assets/shard-drive-transfer-flow.svg" alt="ShardDrive Resumable Upload and Reassembly Pipeline" width="100%" />
+</div>
+
+---
+
 ## System Architecture
 
 ShardDrive follows a clean layered Android architecture powered by **Jetpack Compose**, **Room**, **WorkManager**, and **Retrofit / OkHttp**:
@@ -77,35 +103,39 @@ ShardDrive follows a clean layered Android architecture powered by **Jetpack Com
 flowchart TB
     subgraph UI["Presentation Layer — Jetpack Compose & Material 3"]
         NAV["DrivePoolNavHost"]
-        F["FilesScreen\nVirtual Tree & Actions"]
-        B["BackupScreen\nFolder & Media Sync"]
-        T["TransfersScreen\nLive Jobs & Retries"]
-        A["AccountsScreen\nOAuth & Pool Quotas"]
-        P["FilePreviewScreen\nReassembled File Viewer"]
+        F["FilesScreen"]
+        B["BackupScreen"]
+        T["TransfersScreen"]
+        A["AccountsScreen"]
+        P["FilePreviewScreen"]
         NAV --> F & B & T & A & P
     end
 
-    subgraph DOMAIN["Domain & Repository Layer"]
+    subgraph DOMAIN["Domain & Planning Layer"]
         REPO["StoragePoolRepository & AccountRepository"]
-        AP["AccountPicker\n(5 MB buffer)"]
-        CP["ChunkPlanner\n(>= 1 MB shards)"]
-        CS["ChecksumUtil\n(SHA-256)"]
-        REPO --> AP & CP & CS
+        AP["AccountPicker"]
+        CP["ChunkPlanner"]
+        RP["RedundancyPlanner"]
+        RB["RebalancePlanner"]
+        CS["ChecksumUtil SHA-256"]
+        REPO --> AP & CP & RP & RB & CS
     end
 
     subgraph WORK["Background Execution — WorkManager"]
-        UW["UploadTransferWorker\nForeground progress + retry"]
-        DW["DownloadTransferWorker\nMulti-shard reassembly"]
-        PW["PhotoBackupWorker\nIncremental media scan"]
+        UW["UploadTransferWorker"]
+        DW["DownloadTransferWorker"]
+        PW["PhotoBackupWorker"]
+        RW["RebalanceWorker"]
         TS["TransferScheduler"]
-        TS --> UW & DW & PW
+        TS --> UW & DW & PW & RW
     end
 
     subgraph DATA["Data, Security & Remote Layer"]
-        DB[("DrivePoolDatabase\nRoom v2")]
-        VAULT["KeystoreTokenVault\nAES-256-GCM"]
-        OAUTH["GoogleOAuthManager\nAppAuth OAuth 2.0"]
-        CLIENT["AccountDriveClient\nDrive API v3 (2 MB slices)"]
+        DB[("DrivePoolDatabase Room v2")]
+        VAULT["KeystoreTokenVault AES-256-GCM"]
+        LOCK["AppLockManager PIN & Biometric"]
+        OAUTH["GoogleOAuthManager AppAuth"]
+        CLIENT["AccountDriveClient Drive API v3"]
         OAUTH --> VAULT
     end
 
@@ -118,40 +148,6 @@ flowchart TB
     style DOMAIN fill:#F2F8FF,stroke:#B6D7FF,color:#1D1D1F
     style WORK fill:#F4FBF6,stroke:#B7EBC9,color:#1D1D1F
     style DATA fill:#F5F5FF,stroke:#D1D0FA,color:#1D1D1F
-```
-
----
-
-## Resumable Upload & Reassembly Flow
-
-Every chunk upload tracks its Google Drive resumable session URI in Room (`TransferJobEntity`), so network drops or rate limits resume from the last committed byte instead of starting over:
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant Worker as UploadTransferWorker
-    participant Planner as ChunkPlanner
-    participant Drive as Google Drive API v3
-    participant DB as Room (DrivePoolDatabase)
-
-    User->>Worker: Pick file or trigger PhotoBackupWorker
-    Worker->>DB: Load active AccountEntity quotas
-    Worker->>Planner: planUpload(accounts, fileSizeBytes)
-    Planner-->>Worker: SingleAccount or MultiAccountSplit(chunks)
-
-    loop For each ChunkAssignment (offset, length)
-        Worker->>Drive: Start or resume uploadByteRangeResumable (2 MB slices)
-        alt Network drop / 308 Resume Incomplete
-            Drive-->>Worker: 308 + Range committed offset
-            Worker->>DB: Persist activeSessionUri & bytesTransferred
-            Worker->>Drive: Resume from last committed byte
-        end
-        Drive-->>Worker: 200 OK (DriveFileDto inside DrivePool folder)
-        Worker->>DB: Save FilePlacementEntity (chunkIndex, offset, length, driveFileId)
-    end
-
-    Worker->>DB: Commit VirtualFileEntity + SHA-256 checksum
-    Note over User,DB: On download, DownloadTransferWorker fetches shards in chunkIndex order & reassembles the exact file.
 ```
 
 ---
@@ -210,3 +206,16 @@ sequenceDiagram
 ## License
 
 This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+
+---
+
+<div align="center">
+
+<p>
+  <b>Built by <a href="https://github.com/nanthishvaran17">Nanthish.S</a></b>
+</p>
+
+[![Built by Nanthish.S](https://img.shields.io/badge/Built%20by-Nanthish.S-007AFF?style=flat-square&logo=github&logoColor=white)](https://github.com/nanthishvaran17)
+[![Repo](https://img.shields.io/badge/ShardDrive-Star%20on%20GitHub-1D1D1F?style=flat-square&logo=github&logoColor=white)](https://github.com/nanthishvaran17/shard-drive)
+
+</div>
