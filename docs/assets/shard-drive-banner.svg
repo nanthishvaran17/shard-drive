@@ -1,0 +1,178 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 380" width="100%" height="380" role="img" aria-label="ShardDrive animated architecture banner showing a file splitting into byte-range shards across multiple Google Drive accounts">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090D1A"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#131F38"/>
+    </linearGradient>
+
+    <linearGradient id="accentBlue" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+
+    <linearGradient id="cardGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <linearGradient id="shard0Grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="shard1Grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="shard2Grad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E293B" stroke-width="0.8" opacity="0.55"/>
+    </pattern>
+
+    <!-- Motion paths for animated byte-range shard packets -->
+    <path id="pathTop" d="M 554 190 C 650 190, 670 148, 766 148"/>
+    <path id="pathMid" d="M 554 210 C 640 210, 680 230, 766 230"/>
+    <path id="pathBot" d="M 554 230 C 650 230, 670 312, 766 312"/>
+    <path id="pathIn"  d="M 274 210 L 376 210"/>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1100" height="380" rx="18" fill="url(#bgGrad)"/>
+  <rect width="1100" height="380" rx="18" fill="url(#grid)"/>
+
+  <!-- Ambient glow orbs -->
+  <circle cx="170" cy="70" r="140" fill="#0EA5E9" opacity="0.07"/>
+  <circle cx="880" cy="300" r="160" fill="#6366F1" opacity="0.08"/>
+
+  <!-- Header -->
+  <text x="54" y="54" fill="#F8FAFC" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="800" letter-spacing="0.5">
+    ShardDrive
+  </text>
+  <rect x="234" y="31" width="118" height="26" rx="13" fill="#0EA5E9" fill-opacity="0.16" stroke="#38BDF8" stroke-opacity="0.45"/>
+  <text x="293" y="49" text-anchor="middle" fill="#7DD3FC" font-family="Segoe UI, Roboto, sans-serif" font-size="12" font-weight="600">
+    DRIVE POOL ENGINE
+  </text>
+  <text x="54" y="82" fill="#94A3B8" font-family="Segoe UI, Roboto, sans-serif" font-size="14">
+    Software RAID for Google Drive on Android — Unify quotas, split large files into byte-range shards, and stream seamlessly.
+  </text>
+
+  <!-- Divider line -->
+  <line x1="54" y1="98" x2="1046" y2="98" stroke="#1E293B" stroke-width="1"/>
+
+  <!-- LEFT CARD: Large File Input -->
+  <g transform="translate(54, 130)">
+    <rect width="220" height="160" rx="14" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <text x="20" y="30" fill="#E2E8F0" font-family="Segoe UI, Roboto, sans-serif" font-size="14" font-weight="700">Oversized File</text>
+    <text x="20" y="49" fill="#64748B" font-family="Segoe UI, Roboto, sans-serif" font-size="12">e.g. 4K_Backup.mp4 (6.0 GB)</text>
+
+    <!-- Visual File segmented bar -->
+    <rect x="20" y="72" width="180" height="28" rx="6" fill="#0B1120" stroke="#334155"/>
+    <rect x="23" y="75" width="58" height="22" rx="4" fill="url(#shard0Grad)">
+      <animate attributeName="opacity" values="1;0.55;1" dur="2.4s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="83" y="75" width="58" height="22" rx="4" fill="url(#shard1Grad)">
+      <animate attributeName="opacity" values="0.6;1;0.6" dur="2.4s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="143" y="75" width="54" height="22" rx="4" fill="url(#shard2Grad)">
+      <animate attributeName="opacity" values="0.6;0.6;1;0.6" dur="2.4s" repeatCount="indefinite"/>
+    </rect>
+
+    <text x="52" y="90" text-anchor="middle" fill="#082F49" font-family="monospace" font-size="10" font-weight="700">0..2G</text>
+    <text x="112" y="90" text-anchor="middle" fill="#EEF2FF" font-family="monospace" font-size="10" font-weight="700">2..4G</text>
+    <text x="170" y="90" text-anchor="middle" fill="#022C22" font-family="monospace" font-size="10" font-weight="700">4..6G</text>
+
+    <text x="20" y="128" fill="#94A3B8" font-family="Segoe UI, Roboto, sans-serif" font-size="11">Exceeds single free Drive quota?</text>
+    <text x="20" y="144" fill="#38BDF8" font-family="Segoe UI, Roboto, sans-serif" font-size="11" font-weight="600">→ Auto-splits across pool</text>
+  </g>
+
+  <!-- Input connector + animated dot -->
+  <path d="M 275 210 L 375 210" stroke="#334155" stroke-width="2" stroke-dasharray="5 5"/>
+  <circle r="4.5" fill="#38BDF8" filter="url(#glow)">
+    <animateMotion dur="1.6s" repeatCount="indefinite">
+      <mpath href="#pathIn"/>
+    </animateMotion>
+  </circle>
+
+  <!-- CENTER CARD: ChunkPlanner + Resumable Engine -->
+  <g transform="translate(376, 134)">
+    <rect width="178" height="152" rx="16" fill="#0F172A" stroke="url(#accentBlue)" stroke-width="1.8">
+      <animate attributeName="stroke-opacity" values="0.6;1;0.6" dur="2.8s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="18" y="16" width="142" height="24" rx="6" fill="#1E293B"/>
+    <text x="89" y="32" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="12" font-weight="700">ChunkPlanner</text>
+
+    <text x="89" y="64" text-anchor="middle" fill="#E2E8F0" font-family="Segoe UI, Roboto, sans-serif" font-size="12" font-weight="600">5 MB Safety Buffer</text>
+    <text x="89" y="83" text-anchor="middle" fill="#94A3B8" font-family="Segoe UI, Roboto, sans-serif" font-size="11">2 MB Resumable Slices</text>
+    <text x="89" y="102" text-anchor="middle" fill="#94A3B8" font-family="Segoe UI, Roboto, sans-serif" font-size="11">SHA-256 + Room Index</text>
+
+    <rect x="24" y="116" width="130" height="22" rx="11" fill="#10B981" fill-opacity="0.16" stroke="#34D399" stroke-opacity="0.45"/>
+    <text x="89" y="131" text-anchor="middle" fill="#6EE7B7" font-family="monospace" font-size="10" font-weight="700">308 RESUME SAFE</text>
+  </g>
+
+  <!-- Branching paths from Planner to 3 Google Drive accounts -->
+  <path d="M 554 190 C 650 190, 670 148, 766 148" fill="none" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="6 5"/>
+  <path d="M 554 210 C 640 210, 680 230, 766 230" fill="none" stroke="#818CF8" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="6 5"/>
+  <path d="M 554 230 C 650 230, 670 312, 766 312" fill="none" stroke="#34D399" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="6 5"/>
+
+  <!-- Animated Shard Packets traveling to each account -->
+  <circle r="5" fill="#38BDF8" filter="url(#glow)">
+    <animateMotion dur="2.2s" begin="0s" repeatCount="indefinite">
+      <mpath href="#pathTop"/>
+    </animateMotion>
+  </circle>
+  <circle r="5" fill="#818CF8" filter="url(#glow)">
+    <animateMotion dur="2.2s" begin="0.45s" repeatCount="indefinite">
+      <mpath href="#pathMid"/>
+    </animateMotion>
+  </circle>
+  <circle r="5" fill="#34D399" filter="url(#glow)">
+    <animateMotion dur="2.2s" begin="0.9s" repeatCount="indefinite">
+      <mpath href="#pathBot"/>
+    </animateMotion>
+  </circle>
+
+  <!-- RIGHT CARDS: 3 Google Drive Accounts -->
+  <!-- Account 1 -->
+  <g transform="translate(766, 114)">
+    <rect width="280" height="68" rx="12" fill="url(#cardGrad)" stroke="#38BDF8" stroke-opacity="0.45"/>
+    <circle cx="28" cy="34" r="14" fill="#0EA5E9" fill-opacity="0.2"/>
+    <text x="28" y="38" text-anchor="middle" fill="#38BDF8" font-family="monospace" font-size="12" font-weight="700">#0</text>
+    <text x="54" y="29" fill="#F1F5F9" font-family="Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700">Drive Account A</text>
+    <text x="54" y="48" fill="#7DD3FC" font-family="monospace" font-size="11">DrivePool/part_000 (2.0 GB)</text>
+  </g>
+
+  <!-- Account 2 -->
+  <g transform="translate(766, 196)">
+    <rect width="280" height="68" rx="12" fill="url(#cardGrad)" stroke="#818CF8" stroke-opacity="0.45"/>
+    <circle cx="28" cy="34" r="14" fill="#6366F1" fill-opacity="0.22"/>
+    <text x="28" y="38" text-anchor="middle" fill="#A5B4FC" font-family="monospace" font-size="12" font-weight="700">#1</text>
+    <text x="54" y="29" fill="#F1F5F9" font-family="Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700">Drive Account B</text>
+    <text x="54" y="48" fill="#C7D2FE" font-family="monospace" font-size="11">DrivePool/part_001 (2.0 GB)</text>
+  </g>
+
+  <!-- Account 3 -->
+  <g transform="translate(766, 278)">
+    <rect width="280" height="68" rx="12" fill="url(#cardGrad)" stroke="#34D399" stroke-opacity="0.45"/>
+    <circle cx="28" cy="34" r="14" fill="#10B981" fill-opacity="0.2"/>
+    <text x="28" y="38" text-anchor="middle" fill="#34D399" font-family="monospace" font-size="12" font-weight="700">#2</text>
+    <text x="54" y="29" fill="#F1F5F9" font-family="Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700">Drive Account C</text>
+    <text x="54" y="48" fill="#6EE7B7" font-family="monospace" font-size="11">DrivePool/part_002 (2.0 GB)</text>
+  </g>
+
+  <!-- Bottom footer pill -->
+  <text x="54" y="352" fill="#64748B" font-family="monospace" font-size="11">
+    Android Keystore AES-256-GCM  •  WorkManager Background Sync  •  Jetpack Compose Material 3
+  </text>
+</svg>
