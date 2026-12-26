@@ -1,15 +1,14 @@
 <div align="center">
 
-<img src="docs/assets/shard-drive-banner.svg" alt="ShardDrive Apple-Style White Architecture Banner" width="100%" />
+<img src="docs/assets/shard-drive-apple-hero.svg" alt="ShardDrive iOS-Inspired White Architecture Banner" width="100%" />
 
 <br/><br/>
 
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-007AFF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Android](https://img.shields.io/badge/Android-API%2026%E2%80%9335-34C759?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
-[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-5856D6?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
-[![Google Drive API](https://img.shields.io/badge/Google%20Drive-API%20v3-FF9500?style=flat-square&logo=googledrive&logoColor=white)](https://developers.google.com/drive)
-[![Room DB](https://img.shields.io/badge/Room-SQLite%20v2-30B0C7?style=flat-square)](https://developer.android.com/training/data-storage/room)
-[![WorkManager](https://img.shields.io/badge/WorkManager-Resumable-AF52DE?style=flat-square)](https://developer.android.com/topic/libraries/architecture/workmanager)
+[![Compose](https://img.shields.io/badge/Compose-Material%203-5856D6?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
+[![Drive API](https://img.shields.io/badge/Drive%20API-v3-FF9500?style=flat-square&logo=googledrive&logoColor=white)](https://developers.google.com/drive)
+[![License: MIT](https://img.shields.io/badge/License-MIT-1D1D1F?style=flat-square)](LICENSE)
 
 <h3>Pool multiple Google Drive accounts into one unified virtual filesystem on Android.</h3>
 
@@ -205,3 +204,9 @@ sequenceDiagram
    ./gradlew testDebugUnitTest
    ```
    Unit tests verify `AccountPickerTest`, `ChunkPlannerTest`, and `VirtualTreeIndexTest` using Robolectric & Truth.
+
+---
+
+## License
+
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
