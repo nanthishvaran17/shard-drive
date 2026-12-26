@@ -16,6 +16,7 @@ import com.drivepool.app.data.local.entity.TransferState
 import com.drivepool.app.data.local.entity.VirtualFileEntity
 import com.drivepool.app.data.local.entity.VirtualFolderEntity
 import com.drivepool.app.data.remote.AccountDriveClient
+import com.drivepool.app.data.remote.DriveFileDto
 import com.drivepool.app.data.repository.StoragePoolRepository
 import com.drivepool.app.domain.model.AccountStatus
 import com.google.common.truth.Truth.assertThat
@@ -182,6 +183,21 @@ class VirtualTreeIndexTest {
         assertThat(job.activeSessionUri).isEqualTo("https://www.googleapis.com/upload/session/abc")
         assertThat(job.bytesTransferred).isEqualTo(4_000L)
         assertThat(job.totalChunks).isEqualTo(2)
+
+        db.transferDao().updateProgress(
+            jobId = "job-1",
+            bytesTransferred = 6_000L,
+            chunkIndex = 1,
+            sessionUri = "https://www.googleapis.com/upload/session/def",
+            accountId = "acc-2",
+            checkpointJson = "{\"virtualFileId\":\"vf-1\"}",
+            state = TransferState.PAUSED_RETRY.name,
+            errorMessage = "Network dropped",
+            updatedAt = 999L
+        )
+        val updatedJob = db.transferDao().getById("job-1")!!
+        assertThat(updatedJob.checkpointJson).isEqualTo("{\"virtualFileId\":\"vf-1\"}")
+        assertThat(updatedJob.activeAccountId).isEqualTo("acc-2")
     }
 
     @Test
@@ -246,5 +262,70 @@ class VirtualTreeIndexTest {
         assertThat(survivingPlacements).hasSize(1)
         assertThat(survivingPlacements[0].accountId).isEqualTo("acc-2")
         assertThat(survivingPlacements[0].copyIndex).isEqualTo(0)
+    }
+
+    @Test
+    fun `portable pool index export and import restores folders, files, and placements`() = runTest {
+        val oauth = GoogleOAuthManager(context, KeystoreTokenVault(context))
+        val repo = StoragePoolRepository(
+            context = context,
+            accountDao = db.accountDao(),
+            virtualTreeDao = db.virtualTreeDao(),
+            transferDao = db.transferDao(),
+            driveClient = AccountDriveClient(oauth)
+        )
+        oauth.dispose()
+
+        db.accountDao().upsert(AccountEntity("acc-1", "a@gmail.com", "A", 1000L, 100L, 900L))
+        val docsFolder = repo.createFolder(VirtualFolderEntity.ROOT_FOLDER_ID, "Docs")
+        db.virtualTreeDao().insertFileWithPlacements(
+            VirtualFileEntity("f-exp", docsFolder.folderId, "tax.pdf", "/Docs/tax.pdf", "application/pdf", 512L, "h-tax", createdAt = 1L, updatedAt = 1L),
+            listOf(FilePlacementEntity(fileId = "f-exp", accountId = "acc-1", driveFileId = "drive-tax", chunkSize = 512L, chunkChecksum = "h-tax"))
+        )
+
+        val exportedJson = repo.exportPoolIndexJson()
+
+        // Wipe and re-import into clean tables
+        db.virtualTreeDao().deleteFileById("f-exp")
+        db.virtualTreeDao().deleteFolderById(docsFolder.folderId)
+        assertThat(db.virtualTreeDao().getFileById("f-exp")).isNull()
+
+        val restoredCount = repo.importPoolIndexJson(exportedJson)
+        assertThat(restoredCount).isEqualTo(1)
+        assertThat(db.virtualTreeDao().getFolderById(docsFolder.folderId)?.virtualPath).isEqualTo("/Docs")
+        assertThat(db.virtualTreeDao().getFileById("f-exp")?.name).isEqualTo("tax.pdf")
+        assertThat(db.virtualTreeDao().getPlacementsForFile("f-exp").first().driveFileId).isEqualTo("drive-tax")
+    }
+
+    @Test
+    fun `importing discovered Drive files indexes visible files and skips duplicates and raw parts`() = runTest {
+        val oauth = GoogleOAuthManager(context, KeystoreTokenVault(context))
+        val repo = StoragePoolRepository(
+            context = context,
+            accountDao = db.accountDao(),
+            virtualTreeDao = db.virtualTreeDao(),
+            transferDao = db.transferDao(),
+            driveClient = AccountDriveClient(oauth)
+        )
+        oauth.dispose()
+
+        val account = AccountEntity("acc-1", "a@gmail.com", "A", 15_000L, 1_000L, 14_000L)
+        db.accountDao().upsert(account)
+
+        val remote = listOf(
+            DriveFileDto(id = "drv-1", name = "vacation.jpg", mimeType = "image/jpeg", size = "2048", sha256Checksum = "sha-vac"),
+            DriveFileDto(id = "drv-gdoc", name = "My Doc", mimeType = "application/vnd.google-apps.document", size = "0"),
+            DriveFileDto(id = "drv-part", name = "movie.mkv.part1of2", mimeType = "application/octet-stream", size = "4096")
+        )
+
+        val firstImport = repo.importDiscoveredDriveFiles(account, remote)
+        assertThat(firstImport).isEqualTo(1)
+
+        // Running sync again must not create duplicates
+        val secondImport = repo.importDiscoveredDriveFiles(account, remote)
+        assertThat(secondImport).isEqualTo(0)
+
+        val indexed = db.virtualTreeDao().getFilesInFolder(VirtualFolderEntity.ROOT_FOLDER_ID)
+        assertThat(indexed.map { it.name }).containsExactly("vacation.jpg")
     }
 }

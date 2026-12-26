@@ -19,6 +19,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
+
+enum class SortOrder(val label: String) {
+    NAME_ASC("Name (A–Z)"),
+    NEWEST("Newest"),
+    LARGEST("Largest")
+}
 
 data class FilesUiState(
     val currentFolderId: String = VirtualFolderEntity.ROOT_FOLDER_ID,
@@ -28,6 +35,7 @@ data class FilesUiState(
     val poolSummary: PoolSummary = PoolSummary(0, 0, 0L, 0L, 0L),
     val searchQuery: String = "",
     val typeFilter: FileTypeFilter = FileTypeFilter.ALL,
+    val sortOrder: SortOrder = SortOrder.NAME_ASC,
     val searchResults: List<VirtualNode.FileItem> = emptyList(),
     val transferProgress: Float? = null,
     val transferLabel: String? = null,
@@ -49,6 +57,7 @@ class FilesViewModel(
     private val breadcrumbs = MutableStateFlow<List<VirtualFolderEntity>>(emptyList())
     private val searchQuery = MutableStateFlow("")
     private val typeFilter = MutableStateFlow(FileTypeFilter.ALL)
+    private val sortOrder = MutableStateFlow(SortOrder.NAME_ASC)
     private val transferProgress = MutableStateFlow<Float?>(null)
     private val transferLabel = MutableStateFlow<String?>(null)
     private val statusMessage = MutableStateFlow<String?>(null)
@@ -72,6 +81,7 @@ class FilesViewModel(
         accountRepository.observePoolSummary(),
         searchQuery,
         typeFilter,
+        sortOrder,
         searchFlow,
         transferProgress,
         transferLabel,
@@ -79,19 +89,25 @@ class FilesViewModel(
         errorMessage
     ) { values ->
         @Suppress("UNCHECKED_CAST")
+        val rawNodes = values[2] as List<VirtualNode>
+        val order = values[7] as SortOrder
+        @Suppress("UNCHECKED_CAST")
+        val rawSearch = values[8] as List<VirtualNode.FileItem>
+
         FilesUiState(
             currentFolderId = values[0] as String,
             breadcrumbs = values[1] as List<VirtualFolderEntity>,
-            nodes = values[2] as List<VirtualNode>,
+            nodes = sortNodes(rawNodes, order),
             allFolders = values[3] as List<VirtualNode.Folder>,
             poolSummary = values[4] as PoolSummary,
             searchQuery = values[5] as String,
             typeFilter = values[6] as FileTypeFilter,
-            searchResults = values[7] as List<VirtualNode.FileItem>,
-            transferProgress = values[8] as Float?,
-            transferLabel = values[9] as String?,
-            statusMessage = values[10] as String?,
-            errorMessage = values[11] as String?
+            sortOrder = order,
+            searchResults = sortFiles(rawSearch, order),
+            transferProgress = values[9] as Float?,
+            transferLabel = values[10] as String?,
+            statusMessage = values[11] as String?,
+            errorMessage = values[12] as String?
         )
     }.stateIn(
         scope = viewModelScope,
@@ -99,12 +115,33 @@ class FilesViewModel(
         initialValue = FilesUiState()
     )
 
+    private fun sortNodes(nodes: List<VirtualNode>, order: SortOrder): List<VirtualNode> {
+        val folders = nodes.filterIsInstance<VirtualNode.Folder>()
+        val files = sortFiles(nodes.filterIsInstance<VirtualNode.FileItem>(), order)
+        val sortedFolders = when (order) {
+            SortOrder.NEWEST -> folders.sortedByDescending { it.updatedAt }
+            else -> folders.sortedBy { it.name.lowercase() }
+        }
+        return sortedFolders + files
+    }
+
+    private fun sortFiles(files: List<VirtualNode.FileItem>, order: SortOrder): List<VirtualNode.FileItem> =
+        when (order) {
+            SortOrder.NAME_ASC -> files.sortedBy { it.name.lowercase() }
+            SortOrder.NEWEST -> files.sortedByDescending { it.updatedAt }
+            SortOrder.LARGEST -> files.sortedByDescending { it.totalSize }
+        }
+
     fun setSearchQuery(query: String) {
         searchQuery.value = query
     }
 
     fun setTypeFilter(filter: FileTypeFilter) {
         typeFilter.value = filter
+    }
+
+    fun setSortOrder(order: SortOrder) {
+        sortOrder.value = order
     }
 
     fun openFolder(folderId: String) {
@@ -121,6 +158,46 @@ class FilesViewModel(
         if (trail.size <= 1) return false
         currentFolderId.value = trail[trail.size - 2].folderId
         return true
+    }
+
+    fun syncFromDrive() {
+        viewModelScope.launch {
+            errorMessage.value = null
+            transferLabel.value = "Syncing Drive files from connected accounts..."
+            transferProgress.value = 0.4f
+            try {
+                val count = poolRepository.syncFilesFromConnectedDrives()
+                statusMessage.value = if (count > 0) {
+                    "Synced $count new file(s) from Google Drive."
+                } else {
+                    "DrivePool is up to date with all visible Drive files."
+                }
+            } catch (err: Exception) {
+                errorMessage.value = err.message ?: "Unable to sync files from Google Drive."
+            } finally {
+                transferProgress.value = null
+                transferLabel.value = null
+            }
+        }
+    }
+
+    fun prepareFileForAction(file: VirtualNode.FileItem, onReady: (File) -> Unit) {
+        viewModelScope.launch {
+            errorMessage.value = null
+            transferLabel.value = "Fetching ${file.name}..."
+            transferProgress.value = 0f
+            try {
+                val localFile = poolRepository.downloadToCache(file.id) { p ->
+                    transferProgress.value = p
+                }
+                onReady(localFile)
+            } catch (err: Exception) {
+                errorMessage.value = err.message ?: "Unable to fetch ${file.name}."
+            } finally {
+                transferProgress.value = null
+                transferLabel.value = null
+            }
+        }
     }
 
     fun createFolder(name: String) {

@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.InputStream
+import java.io.OutputStream
 
 data class ToolsUiState(
     val security: SecuritySettings = SecuritySettings(),
@@ -119,6 +121,41 @@ class ToolsViewModel(
     fun clearPin() {
         appLockManager.clearPin()
         statusMessage.value = "PIN removed and App Lock disabled."
+    }
+
+    fun exportIndexToStream(outputStream: OutputStream) {
+        viewModelScope.launch {
+            isBusy.value = true
+            errorMessage.value = null
+            try {
+                val json = poolRepository.exportPoolIndexJson()
+                outputStream.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                }
+                statusMessage.value = "Exported portable Pool Index backup."
+            } catch (err: Exception) {
+                errorMessage.value = err.message ?: "Failed to export Pool Index."
+            } finally {
+                isBusy.value = false
+            }
+        }
+    }
+
+    fun importIndexFromStream(inputStream: InputStream) {
+        viewModelScope.launch {
+            isBusy.value = true
+            errorMessage.value = null
+            try {
+                val text = inputStream.use { it.bufferedReader(Charsets.UTF_8).readText() }
+                val count = poolRepository.importPoolIndexJson(text)
+                statusMessage.value = "Restored $count indexed file(s) and virtual folders."
+            } catch (err: Exception) {
+                errorMessage.value = err.message ?: "Failed to import Pool Index."
+            } finally {
+                isBusy.value = false
+            }
+        }
     }
 
     fun dismissStatus() {

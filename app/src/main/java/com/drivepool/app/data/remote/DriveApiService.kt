@@ -27,9 +27,10 @@ interface DriveApiService {
     suspend fun listFiles(
         @Header("Authorization") bearerToken: String,
         @Query("q") query: String,
-        @Query("fields") fields: String = "files(id,name,mimeType,size)",
+        @Query("fields") fields: String = "nextPageToken,files(id,name,mimeType,size,sha256Checksum,modifiedTime,parents)",
         @Query("spaces") spaces: String = "drive",
-        @Query("pageSize") pageSize: Int = 10
+        @Query("pageSize") pageSize: Int = 100,
+        @Query("pageToken") pageToken: String? = null
     ): Response<DriveFileListResponse>
 
     @POST("drive/v3/files")

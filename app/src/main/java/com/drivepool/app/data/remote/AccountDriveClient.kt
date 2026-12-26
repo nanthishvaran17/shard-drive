@@ -109,6 +109,34 @@ class AccountDriveClient(
         created.id
     }
 
+    /**
+     * Lists all non-trashed files visible to the app in this account's Google Drive
+     * (all files inside `DrivePool/` and any files opened/created via `drive.file` scope).
+     */
+    suspend fun listAllVisibleFiles(
+        accountId: String,
+        accountEmail: String
+    ): List<DriveFileDto> = executeAuthenticated(accountId, accountEmail) { bearer ->
+        val collected = mutableListOf<DriveFileDto>()
+        var pageToken: String? = null
+        val query = "trashed = false and mimeType != '$FOLDER_MIME_TYPE'"
+        do {
+            val resp = unwrapOrThrow(
+                api.listFiles(
+                    bearerToken = bearer,
+                    query = query,
+                    pageSize = 100,
+                    pageToken = pageToken
+                ),
+                accountId,
+                accountEmail
+            )
+            collected += resp.files
+            pageToken = resp.nextPageToken
+        } while (!pageToken.isNullOrBlank())
+        collected
+    }
+
     suspend fun uploadFile(
         accountId: String,
         accountEmail: String,
@@ -117,7 +145,7 @@ class AccountDriveClient(
         remoteFileName: String,
         mimeType: String,
         existingSessionUri: String? = null,
-        onSessionCreated: (String) -> Unit = {},
+        onSessionCreated: suspend (String) -> Unit = {},
         onProgress: (bytesWritten: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): DriveFileDto = uploadByteRangeResumable(
         accountId = accountId,
@@ -148,7 +176,7 @@ class AccountDriveClient(
         remoteFileName: String,
         mimeType: String,
         existingSessionUri: String? = null,
-        onSessionCreated: (String) -> Unit = {},
+        onSessionCreated: suspend (String) -> Unit = {},
         onProgress: (bytesUploadedInChunk: Long, totalChunkBytes: Long) -> Unit = { _, _ -> }
     ): DriveFileDto = withContext(Dispatchers.IO) {
         executeAuthenticated(accountId, accountEmail) { bearer ->

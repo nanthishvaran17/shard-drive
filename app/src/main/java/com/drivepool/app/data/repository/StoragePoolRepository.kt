@@ -17,6 +17,7 @@ import com.drivepool.app.data.local.entity.TransferState
 import com.drivepool.app.data.local.entity.VirtualFileEntity
 import com.drivepool.app.data.local.entity.VirtualFolderEntity
 import com.drivepool.app.data.remote.AccountDriveClient
+import com.drivepool.app.data.remote.DriveFileDto
 import com.drivepool.app.domain.hash.ChecksumUtil
 import com.drivepool.app.domain.model.AccountStatus
 import com.drivepool.app.domain.model.AccountStorage
@@ -94,6 +95,169 @@ class StoragePoolRepository(
         val fullSha256: String,
         val chunks: List<ChunkManifestEntry>
     )
+
+    @Serializable
+    data class PortableFolderBackup(
+        val folderId: String,
+        val parentId: String,
+        val name: String,
+        val virtualPath: String,
+        val createdAt: Long,
+        val updatedAt: Long
+    )
+
+    @Serializable
+    data class PortablePlacementBackup(
+        val accountId: String,
+        val driveFileId: String,
+        val chunkIndex: Int,
+        val chunkSize: Long,
+        val chunkChecksum: String,
+        val copyIndex: Int
+    )
+
+    @Serializable
+    data class PortableFileBackup(
+        val fileId: String,
+        val folderId: String,
+        val name: String,
+        val virtualPath: String,
+        val mimeType: String,
+        val totalSize: Long,
+        val sha256Checksum: String,
+        val isChunked: Boolean,
+        val redundancyCopies: Int,
+        val createdAt: Long,
+        val updatedAt: Long,
+        val placements: List<PortablePlacementBackup>
+    )
+
+    @Serializable
+    data class PoolIndexBackup(
+        val schemaVersion: Int = 1,
+        val exportedAt: Long = System.currentTimeMillis(),
+        val folders: List<PortableFolderBackup>,
+        val files: List<PortableFileBackup>
+    )
+
+    @Serializable
+    data class PlannedChunkCheckpoint(
+        val chunkIndex: Int,
+        val accountId: String,
+        val accountEmail: String,
+        val offsetBytes: Long,
+        val lengthBytes: Long
+    )
+
+    @Serializable
+    data class CompletedChunkCheckpoint(
+        val chunkIndex: Int,
+        val accountId: String,
+        val accountEmail: String,
+        val driveFileId: String,
+        val remoteFileName: String,
+        val chunkSize: Long,
+        val chunkChecksum: String
+    )
+
+    @Serializable
+    data class ResumableUploadCheckpoint(
+        val virtualFileId: String,
+        val plannedChunks: List<PlannedChunkCheckpoint>,
+        val completedChunks: List<CompletedChunkCheckpoint> = emptyList()
+    )
+
+    suspend fun exportPoolIndexJson(): String = withContext(Dispatchers.IO) {
+        val folders = virtualTreeDao.getAllFolders().map {
+            PortableFolderBackup(
+                folderId = it.folderId,
+                parentId = it.parentId,
+                name = it.name,
+                virtualPath = it.virtualPath,
+                createdAt = it.createdAt,
+                updatedAt = it.updatedAt
+            )
+        }
+        val placementsByFile = virtualTreeDao.getAllPlacements().groupBy { it.fileId }
+        val files = virtualTreeDao.getAllFiles().map { file ->
+            PortableFileBackup(
+                fileId = file.fileId,
+                folderId = file.folderId,
+                name = file.name,
+                virtualPath = file.virtualPath,
+                mimeType = file.mimeType,
+                totalSize = file.totalSize,
+                sha256Checksum = file.sha256Checksum,
+                isChunked = file.isChunked,
+                redundancyCopies = file.redundancyCopies,
+                createdAt = file.createdAt,
+                updatedAt = file.updatedAt,
+                placements = placementsByFile[file.fileId].orEmpty().map { p ->
+                    PortablePlacementBackup(
+                        accountId = p.accountId,
+                        driveFileId = p.driveFileId,
+                        chunkIndex = p.chunkIndex,
+                        chunkSize = p.chunkSize,
+                        chunkChecksum = p.chunkChecksum,
+                        copyIndex = p.copyIndex
+                    )
+                }
+            )
+        }
+        manifestJson.encodeToString(PoolIndexBackup(folders = folders, files = files))
+    }
+
+    suspend fun importPoolIndexJson(jsonText: String): Int = withContext(Dispatchers.IO) {
+        val parser = Json { ignoreUnknownKeys = true }
+        val backup = parser.decodeFromString<PoolIndexBackup>(jsonText)
+        for (folder in backup.folders) {
+            virtualTreeDao.upsertFolder(
+                VirtualFolderEntity(
+                    folderId = folder.folderId,
+                    parentId = folder.parentId,
+                    name = folder.name,
+                    virtualPath = folder.virtualPath,
+                    createdAt = folder.createdAt,
+                    updatedAt = folder.updatedAt
+                )
+            )
+        }
+        var importedFiles = 0
+        for (file in backup.files) {
+            val entity = VirtualFileEntity(
+                fileId = file.fileId,
+                folderId = file.folderId,
+                name = file.name,
+                virtualPath = file.virtualPath,
+                mimeType = file.mimeType,
+                totalSize = file.totalSize,
+                sha256Checksum = file.sha256Checksum,
+                isChunked = file.isChunked,
+                redundancyCopies = file.redundancyCopies,
+                createdAt = file.createdAt,
+                updatedAt = file.updatedAt
+            )
+            val existingPlacements = virtualTreeDao.getPlacementsForFile(file.fileId)
+            if (existingPlacements.isEmpty()) {
+                val placements = file.placements.map { p ->
+                    FilePlacementEntity(
+                        fileId = file.fileId,
+                        accountId = p.accountId,
+                        driveFileId = p.driveFileId,
+                        chunkIndex = p.chunkIndex,
+                        chunkSize = p.chunkSize,
+                        chunkChecksum = p.chunkChecksum,
+                        copyIndex = p.copyIndex
+                    )
+                }
+                virtualTreeDao.insertFileWithPlacements(entity, placements)
+            } else {
+                virtualTreeDao.upsertFile(entity)
+            }
+            importedFiles++
+        }
+        importedFiles
+    }
 
     fun observeFolderContents(folderId: String): Flow<List<VirtualNode>> {
         val foldersFlow = virtualTreeDao.observeChildFolders(folderId)
@@ -317,32 +481,48 @@ class StoragePoolRepository(
             val accountEntities = accountDao.getAll()
             val domainAccounts = accountEntities.map { it.toDomain() }
 
-            val plan = chunkPlanner.planUpload(domainAccounts, fileSize)
-            val baseChunks: List<ChunkPlanner.ChunkAssignment> = when (plan) {
-                is ChunkPlanner.PlanResult.SingleAccount -> listOf(
+            val restoredCheckpoint = existingJob?.checkpointJson?.let { raw ->
+                runCatching { Json.decodeFromString<ResumableUploadCheckpoint>(raw) }.getOrNull()
+            }
+
+            val baseChunks: List<ChunkPlanner.ChunkAssignment> = if (restoredCheckpoint != null) {
+                restoredCheckpoint.plannedChunks.map {
                     ChunkPlanner.ChunkAssignment(
-                        chunkIndex = 0,
-                        accountId = plan.account.accountId,
-                        accountEmail = plan.account.email,
-                        offsetBytes = 0L,
-                        lengthBytes = fileSize
+                        chunkIndex = it.chunkIndex,
+                        accountId = it.accountId,
+                        accountEmail = it.accountEmail,
+                        offsetBytes = it.offsetBytes,
+                        lengthBytes = it.lengthBytes
                     )
-                )
-                is ChunkPlanner.PlanResult.MultiAccountSplit -> plan.chunks
-                ChunkPlanner.PlanResult.NoConnectedAccounts -> throw PoolError.NoConnectedAccounts()
-                is ChunkPlanner.PlanResult.NoActiveAccounts -> {
-                    val needsReauth = plan.unavailableAccounts.firstOrNull { it.status == AccountStatus.NEEDS_REAUTH }
-                    if (needsReauth != null) {
-                        throw PoolError.AccountSignedOut(needsReauth.accountId, needsReauth.email)
-                    }
-                    val offline = plan.unavailableAccounts.firstOrNull { it.status == AccountStatus.OFFLINE }
-                    if (offline != null) {
-                        throw PoolError.Offline(offline.email)
-                    }
-                    throw PoolError.PoolFull(fileSize, 0L)
                 }
-                is ChunkPlanner.PlanResult.InsufficientPoolSpace ->
-                    throw PoolError.InsufficientPoolSpace(fileSize, plan.totalAvailableBytes)
+            } else {
+                val plan = chunkPlanner.planUpload(domainAccounts, fileSize)
+                when (plan) {
+                    is ChunkPlanner.PlanResult.SingleAccount -> listOf(
+                        ChunkPlanner.ChunkAssignment(
+                            chunkIndex = 0,
+                            accountId = plan.account.accountId,
+                            accountEmail = plan.account.email,
+                            offsetBytes = 0L,
+                            lengthBytes = fileSize
+                        )
+                    )
+                    is ChunkPlanner.PlanResult.MultiAccountSplit -> plan.chunks
+                    ChunkPlanner.PlanResult.NoConnectedAccounts -> throw PoolError.NoConnectedAccounts()
+                    is ChunkPlanner.PlanResult.NoActiveAccounts -> {
+                        val needsReauth = plan.unavailableAccounts.firstOrNull { it.status == AccountStatus.NEEDS_REAUTH }
+                        if (needsReauth != null) {
+                            throw PoolError.AccountSignedOut(needsReauth.accountId, needsReauth.email)
+                        }
+                        val offline = plan.unavailableAccounts.firstOrNull { it.status == AccountStatus.OFFLINE }
+                        if (offline != null) {
+                            throw PoolError.Offline(offline.email)
+                        }
+                        throw PoolError.PoolFull(fileSize, 0L)
+                    }
+                    is ChunkPlanner.PlanResult.InsufficientPoolSpace ->
+                        throw PoolError.InsufficientPoolSpace(fileSize, plan.totalAvailableBytes)
+                }
             }
 
             val isChunked = baseChunks.size > 1
@@ -355,7 +535,30 @@ class StoragePoolRepository(
                 emptyList()
             }
 
+            val virtualFileId = restoredCheckpoint?.virtualFileId ?: UUID.randomUUID().toString()
+            val completedCheckpoints = restoredCheckpoint?.completedChunks?.toMutableList() ?: mutableListOf()
+            val completedIndices = completedCheckpoints.map { it.chunkIndex }.toMutableSet()
+
+            fun encodeCheckpoint(): String = manifestJson.encodeToString(
+                ResumableUploadCheckpoint(
+                    virtualFileId = virtualFileId,
+                    plannedChunks = baseChunks.map {
+                        PlannedChunkCheckpoint(
+                            chunkIndex = it.chunkIndex,
+                            accountId = it.accountId,
+                            accountEmail = it.accountEmail,
+                            offsetBytes = it.offsetBytes,
+                            lengthBytes = it.lengthBytes
+                        )
+                    },
+                    completedChunks = completedCheckpoints
+                )
+            )
+
             val nowStart = System.currentTimeMillis()
+            var currentCheckpointJson = encodeCheckpoint()
+            var completedPrefixBytes = completedCheckpoints.sumOf { it.chunkSize }
+
             transferDao.upsert(
                 TransferJobEntity(
                     jobId = jobId,
@@ -363,12 +566,14 @@ class StoragePoolRepository(
                     fileName = meta.displayName,
                     sourceUri = sourceUri.toString(),
                     targetFolderId = targetFolderId,
+                    targetFileId = virtualFileId,
                     totalBytes = fileSize,
-                    bytesTransferred = existingJob?.bytesTransferred ?: 0L,
+                    bytesTransferred = completedPrefixBytes,
                     currentChunkIndex = existingJob?.currentChunkIndex ?: 0,
                     totalChunks = baseChunks.size,
                     activeSessionUri = existingJob?.activeSessionUri,
                     activeAccountId = existingJob?.activeAccountId,
+                    checkpointJson = currentCheckpointJson,
                     state = TransferState.RUNNING.name,
                     attemptCount = (existingJob?.attemptCount ?: 0) + 1,
                     createdAt = existingJob?.createdAt ?: nowStart,
@@ -376,18 +581,38 @@ class StoragePoolRepository(
                 )
             )
 
-            val virtualFileId = UUID.randomUUID().toString()
-            val placements = mutableListOf<FilePlacementEntity>()
-            val manifestEntries = mutableListOf<ChunkManifestEntry>()
-            var completedPrefixBytes = 0L
+            val placements = completedCheckpoints.map { done ->
+                FilePlacementEntity(
+                    fileId = virtualFileId,
+                    accountId = done.accountId,
+                    driveFileId = done.driveFileId,
+                    chunkIndex = done.chunkIndex,
+                    chunkSize = done.chunkSize,
+                    chunkChecksum = done.chunkChecksum,
+                    copyIndex = 0
+                )
+            }.toMutableList()
 
-            // Primary upload (copyIndex = 0)
+            val manifestEntries = completedCheckpoints.map { done ->
+                ChunkManifestEntry(
+                    chunkIndex = done.chunkIndex,
+                    accountEmail = done.accountEmail,
+                    driveFileId = done.driveFileId,
+                    remoteFileName = done.remoteFileName,
+                    byteLength = done.chunkSize,
+                    sha256 = done.chunkChecksum
+                )
+            }.toMutableList()
+
+            // Primary upload (copyIndex = 0), skipping chunks already committed before any retry
             for (chunk in baseChunks) {
+                if (chunk.chunkIndex in completedIndices) continue
+
                 val accountEntity = accountDao.getById(chunk.accountId)
                     ?: throw PoolError.AccountSignedOut(chunk.accountId, chunk.accountEmail)
 
                 val driveFolderId = ensureDrivePoolFolderWithErrorHandling(
-                    accountEntity, jobId, completedPrefixBytes, chunk.chunkIndex
+                    accountEntity, jobId, completedPrefixBytes, chunk.chunkIndex, currentCheckpointJson
                 )
 
                 val remoteName = if (isChunked) {
@@ -423,18 +648,17 @@ class StoragePoolRepository(
                         mimeType = chunkMime,
                         existingSessionUri = resumeSession,
                         onSessionCreated = { sessionUri ->
-                            kotlinx.coroutines.runBlocking {
-                                transferDao.updateProgress(
-                                    jobId = jobId,
-                                    bytesTransferred = completedPrefixBytes,
-                                    chunkIndex = chunk.chunkIndex,
-                                    sessionUri = sessionUri,
-                                    accountId = accountEntity.accountId,
-                                    state = TransferState.RUNNING.name,
-                                    errorMessage = null,
-                                    updatedAt = System.currentTimeMillis()
-                                )
-                            }
+                            transferDao.updateProgress(
+                                jobId = jobId,
+                                bytesTransferred = completedPrefixBytes,
+                                chunkIndex = chunk.chunkIndex,
+                                sessionUri = sessionUri,
+                                accountId = accountEntity.accountId,
+                                checkpointJson = currentCheckpointJson,
+                                state = TransferState.RUNNING.name,
+                                errorMessage = null,
+                                updatedAt = System.currentTimeMillis()
+                            )
                         },
                         onProgress = { uploadedInChunk, _ ->
                             val totalUploaded = (completedPrefixBytes + uploadedInChunk).coerceAtMost(fileSize)
@@ -450,6 +674,7 @@ class StoragePoolRepository(
                         chunkIndex = chunk.chunkIndex,
                         sessionUri = latestJob?.activeSessionUri,
                         accountId = accountEntity.accountId,
+                        checkpointJson = currentCheckpointJson,
                         err = err
                     )
                     throw err
@@ -477,6 +702,18 @@ class StoragePoolRepository(
                     sha256 = chunkSha
                 )
 
+                completedCheckpoints += CompletedChunkCheckpoint(
+                    chunkIndex = chunk.chunkIndex,
+                    accountId = accountEntity.accountId,
+                    accountEmail = accountEntity.email,
+                    driveFileId = uploaded.id,
+                    remoteFileName = remoteName,
+                    chunkSize = chunk.lengthBytes,
+                    chunkChecksum = chunkSha
+                )
+                completedIndices += chunk.chunkIndex
+                currentCheckpointJson = encodeCheckpoint()
+
                 updateAccountUsageAfterUpload(accountEntity, chunk.lengthBytes, nowChunk)
 
                 transferDao.updateProgress(
@@ -485,6 +722,7 @@ class StoragePoolRepository(
                     chunkIndex = chunk.chunkIndex + 1,
                     sessionUri = null,
                     accountId = accountEntity.accountId,
+                    checkpointJson = currentCheckpointJson,
                     state = TransferState.RUNNING.name,
                     errorMessage = null,
                     updatedAt = nowChunk
@@ -576,6 +814,7 @@ class StoragePoolRepository(
                 chunkIndex = baseChunks.size,
                 sessionUri = null,
                 accountId = null,
+                checkpointJson = null,
                 state = TransferState.COMPLETED.name,
                 errorMessage = null,
                 updatedAt = nowEnd
@@ -838,6 +1077,134 @@ class StoragePoolRepository(
     }
 
     /**
+     * Discovers files already stored in Google Drive (inside `DrivePool/` or opened with this app)
+     * across all connected accounts and imports any missing ones into the local Room index.
+     */
+    suspend fun syncFilesFromConnectedDrives(): Int = withContext(Dispatchers.IO) {
+        val accounts = accountDao.getAll()
+        var importedTotal = 0
+        for (account in accounts) {
+            if (account.status == AccountStatus.NEEDS_REAUTH.name) continue
+            try {
+                val remoteFiles = driveClient.listAllVisibleFiles(account.accountId, account.email)
+                importedTotal += importDiscoveredDriveFiles(account, remoteFiles)
+            } catch (err: PoolError) {
+                markAccountError(account.accountId, err)
+            }
+        }
+        importedTotal
+    }
+
+    /**
+     * Imports a list of remote [DriveFileDto] entries for [account] into the local Room index,
+     * skipping already-indexed files, Google Docs virtual types, and raw split-chunk parts.
+     */
+    suspend fun importDiscoveredDriveFiles(
+        account: AccountEntity,
+        remoteFiles: List<DriveFileDto>
+    ): Int {
+        val now = System.currentTimeMillis()
+        var imported = 0
+        val chunkPartPattern = Regex(""".+\.part\d+of\d+$""")
+
+        // First reconstruct any split-file manifests if all chunk accounts are connected
+        val manifests = remoteFiles.filter {
+            (it.name ?: "").endsWith(".drivepool-manifest.json", ignoreCase = true)
+        }
+        val accountsByEmail = accountDao.getAll().associateBy { it.email.lowercase() }
+
+        for (manifestDto in manifests) {
+            val alreadyIndexed = virtualTreeDao.getPlacementByDriveFileId(account.accountId, manifestDto.id)
+            if (alreadyIndexed != null) continue
+            runCatching {
+                val baos = java.io.ByteArrayOutputStream()
+                driveClient.downloadFile(account.accountId, account.email, manifestDto.id, baos)
+                val manifest = Json { ignoreUnknownKeys = true }
+                    .decodeFromString<SplitFileManifest>(baos.toString(Charsets.UTF_8.name()))
+                val firstChunk = manifest.chunks.firstOrNull() ?: return@runCatching
+                val firstAcc = accountsByEmail[firstChunk.accountEmail.lowercase()] ?: return@runCatching
+                if (virtualTreeDao.getPlacementByDriveFileId(firstAcc.accountId, firstChunk.driveFileId) != null) {
+                    return@runCatching
+                }
+                val chunkPlacements = manifest.chunks.mapNotNull { entry ->
+                    val chunkAcc = accountsByEmail[entry.accountEmail.lowercase()] ?: return@mapNotNull null
+                    entry to chunkAcc
+                }
+                if (chunkPlacements.size != manifest.chunks.size) return@runCatching
+
+                val virtualFileId = UUID.randomUUID().toString()
+                val fileEntity = VirtualFileEntity(
+                    fileId = virtualFileId,
+                    folderId = VirtualFolderEntity.ROOT_FOLDER_ID,
+                    name = manifest.originalFileName,
+                    virtualPath = "/${manifest.originalFileName}",
+                    mimeType = manifest.mimeType,
+                    totalSize = manifest.totalSize,
+                    sha256Checksum = manifest.fullSha256,
+                    isChunked = true,
+                    redundancyCopies = 1,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                val placements = chunkPlacements.map { (entry, acc) ->
+                    FilePlacementEntity(
+                        fileId = virtualFileId,
+                        accountId = acc.accountId,
+                        driveFileId = entry.driveFileId,
+                        chunkIndex = entry.chunkIndex,
+                        chunkSize = entry.byteLength,
+                        chunkChecksum = entry.sha256,
+                        copyIndex = 0
+                    )
+                }
+                virtualTreeDao.insertFileWithPlacements(fileEntity, placements)
+                imported++
+            }
+        }
+
+        for (dto in remoteFiles) {
+            val fileName = dto.name?.takeIf { it.isNotBlank() } ?: continue
+            val mime = dto.mimeType ?: "application/octet-stream"
+            if (mime.startsWith("application/vnd.google-apps.")) continue
+            if (fileName.endsWith(".drivepool-manifest.json", ignoreCase = true)) continue
+            if (chunkPartPattern.matches(fileName)) continue
+
+            if (virtualTreeDao.getPlacementByDriveFileId(account.accountId, dto.id) != null) {
+                continue
+            }
+
+            val sizeBytes = dto.size?.toLongOrNull() ?: 0L
+            val sha = dto.sha256Checksum.orEmpty()
+            val virtualFileId = UUID.randomUUID().toString()
+            val fileEntity = VirtualFileEntity(
+                fileId = virtualFileId,
+                folderId = VirtualFolderEntity.ROOT_FOLDER_ID,
+                name = fileName,
+                virtualPath = "/$fileName",
+                mimeType = mime,
+                totalSize = sizeBytes,
+                sha256Checksum = sha,
+                isChunked = false,
+                redundancyCopies = 1,
+                createdAt = now,
+                updatedAt = now
+            )
+            val placement = FilePlacementEntity(
+                fileId = virtualFileId,
+                accountId = account.accountId,
+                driveFileId = dto.id,
+                chunkIndex = 0,
+                chunkSize = sizeBytes,
+                chunkChecksum = sha,
+                copyIndex = 0
+            )
+            virtualTreeDao.insertFileWithPlacements(fileEntity, listOf(placement))
+            imported++
+        }
+        return imported
+    }
+
+    /**
      * Deletes a file (and all of its chunks/copies) from Google Drive and the local index.
      * Caller MUST have obtained explicit user confirmation in the UI before calling this method.
      */
@@ -890,7 +1257,8 @@ class StoragePoolRepository(
         accountEntity: AccountEntity,
         jobId: String,
         completedPrefixBytes: Long,
-        chunkIndex: Int
+        chunkIndex: Int,
+        checkpointJson: String?
     ): String {
         return try {
             driveClient.ensureDrivePoolFolder(
@@ -904,7 +1272,7 @@ class StoragePoolRepository(
             }
         } catch (err: PoolError) {
             markAccountError(accountEntity.accountId, err)
-            markTransferError(jobId, completedPrefixBytes, chunkIndex, null, accountEntity.accountId, err)
+            markTransferError(jobId, completedPrefixBytes, chunkIndex, null, accountEntity.accountId, checkpointJson, err)
             throw err
         }
     }
@@ -978,6 +1346,7 @@ class StoragePoolRepository(
         chunkIndex: Int,
         sessionUri: String?,
         accountId: String?,
+        checkpointJson: String?,
         err: PoolError
     ) {
         val nextState = when (err) {
@@ -990,6 +1359,7 @@ class StoragePoolRepository(
             chunkIndex = chunkIndex,
             sessionUri = sessionUri,
             accountId = accountId,
+            checkpointJson = checkpointJson,
             state = nextState.name,
             errorMessage = err.message,
             updatedAt = System.currentTimeMillis()

@@ -28,7 +28,7 @@ import com.drivepool.app.data.local.entity.VirtualFolderEntity
         BackedUpMediaEntity::class,
         TransferJobEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class DrivePoolDatabase : RoomDatabase() {
@@ -97,13 +97,19 @@ abstract class DrivePoolDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `transfer_jobs` ADD COLUMN `checkpointJson` TEXT")
+            }
+        }
+
         fun build(context: Context): DrivePoolDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 DrivePoolDatabase::class.java,
                 "drivepool_index.db"
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(RootFolderCallback())
                 .build()
 

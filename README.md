@@ -31,12 +31,13 @@
 
 | Feature | How ShardDrive Handles It |
 | :--- | :--- |
-| **Unified Virtual Filesystem** | Browse folders & files across all linked Google Drives as one seamless tree backed by **Room v2** (`VirtualFolderEntity` + `VirtualFileEntity`). |
+| **Unified Virtual Filesystem** | Browse folders & files across all linked Google Drives as one seamless tree backed by **Room v3** (`VirtualFolderEntity` + `VirtualFileEntity`). |
 | **Smart Byte-Range Sharding** | **`ChunkPlanner`** keeps a 5 MB safety buffer per Drive, fits small files on the best single account, and splits oversized files (`>= 1 MB` chunks) across multiple accounts. |
 | **Resumable 2 MB Slice Engine** | **`AccountDriveClient`** & **`UploadTransferWorker`** persist `activeSessionUri` in Room and recover seamlessly from `308 Resume Incomplete` responses. |
 | **Multi-Copy Redundancy & Failover** | **`RedundancyPlanner`** replicates uploads across **1×, 2×, or 3×** distinct active accounts with automatic failover during downloads if an account goes offline. |
 | **Smart Pool Rebalancing** | **`RebalancePlanner`** & **`RebalanceWorker`** balance fill ratios across connected accounts automatically to prevent one Drive from filling up first. |
 | **Duplicate Finder (`ToolsScreen`)** | Scans virtual files by checksum (`DuplicateGroup`) so you can review and clean up redundant copies across the pool. |
+| **Portable Pool Index Backup** | Export and restore the entire virtual folder, file, and shard-placement index as portable JSON (`exportPoolIndexJson` / `importPoolIndexJson`) via `ToolsScreen`. |
 | **Biometric + PIN App Lock** | **`AppLockManager`** & **`LockScreen`** protect the app with AndroidX Biometric unlock and a 4–6 digit PIN stored as a salted SHA-256 hash in Keystore prefs. |
 | **Keystore OAuth 2.0 Vault** | **`KeystoreTokenVault`** secures AppAuth access & refresh tokens locally with **Android Keystore (`AES-256-GCM`)**. |
 | **Automated Media Backup** | **`PhotoBackupWorker`** scans selected folders with Wi-Fi / charging constraints and SHA-256 deduplication (`BackedUpMediaEntity`). |
@@ -134,7 +135,7 @@ flowchart TB
     end
 
     subgraph DATA["Data, Security & Remote Layer"]
-        DB[("DrivePoolDatabase Room v2")]
+        DB[("DrivePoolDatabase Room v3")]
         VAULT["KeystoreTokenVault AES-256-GCM"]
         LOCK["AppLockManager PIN & Biometric"]
         OAUTH["GoogleOAuthManager AppAuth"]
@@ -157,7 +158,7 @@ flowchart TB
 
 ## Local Room Schema
 
-`DrivePoolDatabase` (`version = 2`, `exportSchema = true`) persists the entire unified filesystem and resumable transfer state locally:
+`DrivePoolDatabase` (`version = 3`, `exportSchema = true`) persists the entire unified filesystem and resumable transfer state locally:
 
 | Entity | Purpose |
 | :--- | :--- |
@@ -165,7 +166,7 @@ flowchart TB
 | `VirtualFolderEntity` | Unified virtual directory hierarchy independent of physical Drive accounts |
 | `VirtualFileEntity` | Logical file metadata (name, MIME type, total byte size, SHA-256 checksum) |
 | `FilePlacementEntity` | Maps each file's byte-range shard (`chunkIndex`, `offsetBytes`, `lengthBytes`) to its remote `accountId` & `driveFileId` |
-| `TransferJobEntity` | Tracks active/paused/failed uploads & downloads, `activeSessionUri`, and byte progress |
+| `TransferJobEntity` | Tracks active/paused/failed uploads & downloads, `activeSessionUri`, `checkpointJson`, and byte progress |
 | `BackupFolderEntity` | User-selected local folders (`DocumentFile` tree URIs) monitored for backup |
 | `BackedUpMediaEntity` | Deduplication index (`sizeBytes`, `lastModified`, `sha256Checksum`) to skip already backed-up media |
 
@@ -174,7 +175,7 @@ flowchart TB
 ## Tech Stack
 
 - **Language & UI:** Kotlin `2.0.21`, Jetpack Compose (BOM `2024.11.00`), Material 3, Navigation Compose, Coil
-- **Local Persistence & Background:** Room `2.6.1`, WorkManager `2.10.0`, AndroidX Biometric, AndroidX Security Crypto, DocumentFile
+- **Local Persistence & Background:** Room `2.6.1` (Schema `v3`), WorkManager `2.10.0`, AndroidX Biometric, AndroidX Security Crypto, DocumentFile
 - **Networking & Auth:** Retrofit `2.11.0`, OkHttp `4.12.0`, Kotlinx Serialization `1.7.3`, AppAuth `0.11.1`
 - **Testing:** JUnit 4, Robolectric `4.13`, AndroidX Room Testing, Kotlinx Coroutines Test, Google Truth
 

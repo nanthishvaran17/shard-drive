@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.drivepool.app.data.repository.AccountRepository
+import com.drivepool.app.data.repository.StoragePoolRepository
 import com.drivepool.app.domain.model.AccountStorage
 import com.drivepool.app.domain.model.PoolSummary
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +24,8 @@ data class AccountsUiState(
 )
 
 class AccountsViewModel(
-    private val accountRepository: AccountRepository
+    private val accountRepository: AccountRepository,
+    private val poolRepository: StoragePoolRepository
 ) : ViewModel() {
 
     private val isBusy = MutableStateFlow(false)
@@ -67,6 +69,7 @@ class AccountsViewModel(
             errorMessage.value = null
             try {
                 accountRepository.completeSignIn(resultIntent)
+                runCatching { poolRepository.syncFilesFromConnectedDrives() }
             } catch (err: Exception) {
                 errorMessage.value = err.message ?: "Failed to connect Google account."
             } finally {
@@ -81,6 +84,7 @@ class AccountsViewModel(
             errorMessage.value = null
             try {
                 accountRepository.refreshAllAccounts()
+                runCatching { poolRepository.syncFilesFromConnectedDrives() }
             } catch (err: Exception) {
                 errorMessage.value = err.message ?: "Failed to refresh account quotas."
             } finally {
@@ -104,9 +108,12 @@ class AccountsViewModel(
         errorMessage.value = null
     }
 
-    class Factory(private val accountRepository: AccountRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val accountRepository: AccountRepository,
+        private val poolRepository: StoragePoolRepository
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            AccountsViewModel(accountRepository) as T
+            AccountsViewModel(accountRepository, poolRepository) as T
     }
 }

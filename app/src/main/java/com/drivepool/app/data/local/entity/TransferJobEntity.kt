@@ -37,6 +37,7 @@ data class TransferJobEntity(
     val totalChunks: Int = 1,
     val activeSessionUri: String? = null,
     val activeAccountId: String? = null,
+    val checkpointJson: String? = null,
     val state: String = TransferState.QUEUED.name,
     val attemptCount: Int = 0,
     val errorMessage: String? = null,

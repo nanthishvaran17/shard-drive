@@ -24,6 +24,7 @@ data class DriveStorageQuotaDto(
 
 @Serializable
 data class DriveFileListResponse(
+    val nextPageToken: String? = null,
     val files: List<DriveFileDto> = emptyList()
 )
 
@@ -32,7 +33,10 @@ data class DriveFileDto(
     val id: String,
     val name: String? = null,
     val mimeType: String? = null,
-    val size: String? = null
+    val size: String? = null,
+    val sha256Checksum: String? = null,
+    val modifiedTime: String? = null,
+    val parents: List<String>? = null
 )
 
 @Serializable

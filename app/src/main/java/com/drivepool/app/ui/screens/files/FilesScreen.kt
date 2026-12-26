@@ -1,5 +1,6 @@
 package com.drivepool.app.ui.screens.files
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,8 +21,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
@@ -54,9 +57,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drivepool.app.data.local.entity.VirtualFolderEntity
 import com.drivepool.app.data.repository.FileTypeFilter
@@ -67,6 +72,8 @@ import com.drivepool.app.ui.components.ConfirmDeleteDialog
 import com.drivepool.app.ui.components.DrivePoolLogoMark
 import com.drivepool.app.ui.components.ErrorBanner
 import com.drivepool.app.ui.components.StorageMeterCard
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun FilesScreen(
@@ -76,12 +83,15 @@ fun FilesScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<VirtualNode?>(null) }
     var moveTarget by remember { mutableStateOf<VirtualNode?>(null) }
     var deleteTarget by remember { mutableStateOf<VirtualNode?>(null) }
     var redundancyTarget by remember { mutableStateOf<VirtualNode.FileItem?>(null) }
+    var detailsTarget by remember { mutableStateOf<VirtualNode.FileItem?>(null) }
     var downloadTarget by remember { mutableStateOf<VirtualNode.FileItem?>(null) }
 
     BackHandler(enabled = state.isSearchActive || state.currentFolderId != VirtualFolderEntity.ROOT_FOLDER_ID) {
@@ -126,22 +136,59 @@ fun FilesScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Cross-account Search & File Type Filter
-            OutlinedTextField(
-                value = state.searchQuery,
-                onValueChange = viewModel::setSearchQuery,
-                placeholder = { Text("Search across all accounts...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (state.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+            // Cross-account Search & File Type Filter + Sort + Sync Drive
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedTextField(
+                    value = state.searchQuery,
+                    onValueChange = viewModel::setSearchQuery,
+                    placeholder = { Text("Search across all accounts...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (state.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+
+                IconButton(
+                    onClick = viewModel::syncFromDrive,
+                    enabled = state.poolSummary.accountCount > 0
+                ) {
+                    Icon(Icons.Default.CloudSync, contentDescription = "Sync files from Drive")
+                }
+
+                Box {
+                    IconButton(onClick = { showSortMenu = true }) {
+                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort files")
+                    }
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false }
+                    ) {
+                        SortOrder.entries.forEach { order ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (state.sortOrder == order) "✓ ${order.label}" else order.label
+                                    )
+                                },
+                                onClick = {
+                                    showSortMenu = false
+                                    viewModel.setSortOrder(order)
+                                }
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+                }
+            }
 
             Row(
                 modifier = Modifier
@@ -166,9 +213,9 @@ fun FilesScreen(
                     msg.contains("signed out", ignoreCase = true)
                 ErrorBanner(
                     message = msg,
+                    onDismiss = viewModel::dismissError,
                     actionLabel = if (isAccountAction) "Accounts" else null,
-                    onAction = if (isAccountAction) onGoToAccounts else null,
-                    onDismiss = viewModel::dismissError
+                    onAction = if (isAccountAction) onGoToAccounts else null
                 )
                 Spacer(Modifier.height(8.dp))
             }
@@ -214,7 +261,6 @@ fun FilesScreen(
             }
 
             if (!state.isSearchActive) {
-                // Breadcrumbs + New Folder button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -289,13 +335,26 @@ fun FilesScreen(
                                 }
                             }
                         }
+                    } else if (!state.isSearchActive) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Text(
+                                text = "This folder is empty. Upload a file or sync existing files from your DrivePool folders.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(onClick = viewModel::syncFromDrive) {
+                                Icon(Icons.Default.CloudSync, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Sync Existing Drive Files")
+                            }
+                        }
                     } else {
                         Text(
-                            text = if (state.isSearchActive) {
-                                "No matching files found across your connected accounts."
-                            } else {
-                                "This folder is empty. Tap Upload or create a subfolder."
-                            },
+                            text = "No matching files found across your connected accounts.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -321,6 +380,42 @@ fun FilesScreen(
                                     downloadTarget = node
                                     saveAsLauncher.launch(node.name)
                                 }
+                            },
+                            onShare = {
+                                if (node is VirtualNode.FileItem) {
+                                    viewModel.prepareFileForAction(node) { localFile ->
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            localFile
+                                        )
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = node.mimeType
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "Share ${node.name}"))
+                                    }
+                                }
+                            },
+                            onOpenWith = {
+                                if (node is VirtualNode.FileItem) {
+                                    viewModel.prepareFileForAction(node) { localFile ->
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            localFile
+                                        )
+                                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(uri, node.mimeType)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                    }
+                                }
+                            },
+                            onDetails = {
+                                if (node is VirtualNode.FileItem) detailsTarget = node
                             },
                             onRedundancy = {
                                 if (node is VirtualNode.FileItem) redundancyTarget = node
@@ -387,6 +482,13 @@ fun FilesScreen(
         )
     }
 
+    detailsTarget?.let { file ->
+        FileDetailsDialog(
+            file = file,
+            onDismiss = { detailsTarget = null }
+        )
+    }
+
     deleteTarget?.let { node ->
         val desc = when (node) {
             is VirtualNode.Folder ->
@@ -412,6 +514,9 @@ private fun VirtualNodeRow(
     showPath: Boolean,
     onClick: () -> Unit,
     onDownload: () -> Unit,
+    onShare: () -> Unit,
+    onOpenWith: () -> Unit,
+    onDetails: () -> Unit,
     onRedundancy: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -503,17 +608,38 @@ private fun VirtualNodeRow(
                 ) {
                     if (node is VirtualNode.FileItem) {
                         DropdownMenuItem(
-                            text = { Text("Preview") },
+                            text = { Text("Preview in App") },
                             onClick = {
                                 menuExpanded = false
                                 onClick()
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Download / Save As") },
+                            text = { Text("Download / Save to Phone") },
                             onClick = {
                                 menuExpanded = false
                                 onDownload()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Open With App...") },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenWith()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Share") },
+                            onClick = {
+                                menuExpanded = false
+                                onShare()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("File Details") },
+                            onClick = {
+                                menuExpanded = false
+                                onDetails()
                             }
                         )
                         if (!node.isChunked) {
@@ -551,6 +677,44 @@ private fun VirtualNodeRow(
             }
         }
     }
+}
+
+@Composable
+private fun FileDetailsDialog(
+    file: VirtualNode.FileItem,
+    onDismiss: () -> Unit
+) {
+    val dateStr = remember(file.updatedAt) {
+        DateFormat.getDateTimeInstance().format(Date(file.updatedAt))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("File Details") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Name: ${file.name}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Text("Path: ${file.virtualPath}", style = MaterialTheme.typography.bodySmall)
+                Text("Size: ${formatBytes(file.totalSize)}", style = MaterialTheme.typography.bodySmall)
+                Text("Type: ${file.mimeType}", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "Storage: ${if (file.isChunked) "Split across ${file.chunkCount} parts" else (file.ownerAccountEmail ?: "Unknown account")}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text("Redundancy: ${file.redundancyCopies} copy/copies", style = MaterialTheme.typography.bodySmall)
+                Text("Updated: $dateStr", style = MaterialTheme.typography.bodySmall)
+                if (file.sha256Checksum.isNotBlank()) {
+                    Text(
+                        "SHA-256: ${file.sha256Checksum}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
 }
 
 @Composable

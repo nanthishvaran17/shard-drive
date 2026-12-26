@@ -1,5 +1,8 @@
 package com.drivepool.app.ui.screens.tools
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,8 +60,37 @@ fun ToolsScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var reviewingGroup by remember { mutableStateOf<DuplicateGroup?>(null) }
     var showPinDialog by remember { mutableStateOf(false) }
+
+    val biometricStatus = remember(context) {
+        BiometricManager.from(context).canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.BIOMETRIC_STRONG
+        )
+    }
+    val biometricAvailable = biometricStatus == BiometricManager.BIOMETRIC_SUCCESS
+
+    val exportIndexLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.let { out ->
+                viewModel.exportIndexToStream(out)
+            }
+        }
+    }
+
+    val importIndexLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            context.contentResolver.openInputStream(uri)?.let { input ->
+                viewModel.importIndexFromStream(input)
+            }
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -199,9 +232,22 @@ fun ToolsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Allow Fingerprint / Biometric", style = MaterialTheme.typography.bodyLarge)
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Allow Fingerprint / Biometric", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = when (biometricStatus) {
+                                    BiometricManager.BIOMETRIC_SUCCESS -> "Biometric hardware ready"
+                                    BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                                        "No fingerprint enrolled in phone Settings"
+                                    else -> "Biometric hardware unavailable on this device"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Switch(
-                            checked = state.security.biometricEnabled,
+                            checked = state.security.biometricEnabled && biometricAvailable,
+                            enabled = biometricAvailable,
                             onCheckedChange = viewModel::setBiometricEnabled
                         )
                     }
@@ -225,7 +271,35 @@ fun ToolsScreen(
             }
         }
 
-        // 4. Checksum Duplicate Finder Section
+        // 4. Portable Index Backup & Restore
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Portable Pool Index Backup",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Export your virtual folder tree and file mappings to a JSON file so you can restore the exact layout if you reinstall or switch phones.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { exportIndexLauncher.launch("drivepool-index-backup.json") }) {
+                            Text("Export Index")
+                        }
+                        OutlinedButton(onClick = { importIndexLauncher.launch(arrayOf("application/json")) }) {
+                            Text("Import Index")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Checksum Duplicate Finder Section
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.primary)

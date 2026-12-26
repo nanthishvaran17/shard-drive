@@ -56,6 +56,7 @@ class TransferScheduler(
                 totalChunks = existing?.totalChunks ?: 1,
                 activeSessionUri = existing?.activeSessionUri,
                 activeAccountId = existing?.activeAccountId,
+                checkpointJson = existing?.checkpointJson,
                 state = TransferState.QUEUED.name,
                 attemptCount = existing?.attemptCount ?: 0,
                 errorMessage = null,

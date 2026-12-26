@@ -110,7 +110,10 @@ fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
         )
     )
     val accountsVm: AccountsViewModel = viewModel(
-        factory = AccountsViewModel.Factory(container.accountRepository)
+        factory = AccountsViewModel.Factory(
+            container.accountRepository,
+            container.storagePoolRepository
+        )
     )
 
     Scaffold(

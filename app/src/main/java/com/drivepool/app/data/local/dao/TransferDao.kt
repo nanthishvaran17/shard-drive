@@ -25,6 +25,7 @@ interface TransferDao {
             currentChunkIndex = :chunkIndex,
             activeSessionUri = :sessionUri,
             activeAccountId = :accountId,
+            checkpointJson = :checkpointJson,
             state = :state,
             errorMessage = :errorMessage,
             updatedAt = :updatedAt
@@ -37,6 +38,7 @@ interface TransferDao {
         chunkIndex: Int,
         sessionUri: String?,
         accountId: String?,
+        checkpointJson: String?,
         state: String,
         errorMessage: String?,
         updatedAt: Long

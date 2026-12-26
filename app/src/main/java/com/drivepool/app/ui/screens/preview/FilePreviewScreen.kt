@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -113,6 +114,26 @@ fun FilePreviewScreen(
                 },
                 actions = {
                     val fileReady = downloadedFile != null
+                    IconButton(
+                        onClick = {
+                            downloadedFile?.let { file ->
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    file
+                                )
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = mimeType
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share $fileName"))
+                            }
+                        },
+                        enabled = fileReady
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = "Share file")
+                    }
                     IconButton(
                         onClick = { saveAsLauncher.launch(fileName) },
                         enabled = fileReady

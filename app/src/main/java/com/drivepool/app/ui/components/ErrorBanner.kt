@@ -23,10 +23,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ErrorBanner(
     message: String,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),

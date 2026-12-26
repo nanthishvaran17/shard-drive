@@ -131,6 +131,12 @@ interface VirtualTreeDao {
     @Query("SELECT * FROM virtual_files WHERE fileId = :fileId")
     suspend fun getFileById(fileId: String): VirtualFileEntity?
 
+    @Query("SELECT * FROM virtual_files ORDER BY virtualPath COLLATE NOCASE ASC")
+    suspend fun getAllFiles(): List<VirtualFileEntity>
+
+    @Query("SELECT * FROM file_placements ORDER BY fileId ASC, copyIndex ASC, chunkIndex ASC")
+    suspend fun getAllPlacements(): List<FilePlacementEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFile(file: VirtualFileEntity)
 
@@ -156,6 +162,9 @@ interface VirtualTreeDao {
 
     @Query("SELECT * FROM file_placements WHERE accountId = :accountId")
     suspend fun getPlacementsForAccount(accountId: String): List<FilePlacementEntity>
+
+    @Query("SELECT * FROM file_placements WHERE accountId = :accountId AND driveFileId = :driveFileId LIMIT 1")
+    suspend fun getPlacementByDriveFileId(accountId: String, driveFileId: String): FilePlacementEntity?
 
     @Query("UPDATE file_placements SET accountId = :newAccountId, driveFileId = :newDriveFileId WHERE id = :placementId")
     suspend fun reassignPlacement(placementId: Long, newAccountId: String, newDriveFileId: String)
