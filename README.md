@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="docs/assets/shard-drive-banner.svg" alt="ShardDrive Animated Architecture Banner" width="100%" />
+<img src="docs/assets/shard-drive-banner.svg" alt="ShardDrive Apple-Style White Architecture Banner" width="100%" />
 
-<br/>
+<br/><br/>
 
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
-[![Android](https://img.shields.io/badge/Android-API%2026%E2%80%9335-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com/)
-[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
-[![Google Drive API](https://img.shields.io/badge/Google%20Drive-API%20v3-FBBC04?style=for-the-badge&logo=googledrive&logoColor=black)](https://developers.google.com/drive)
-[![Room DB](https://img.shields.io/badge/Room-SQLite%20v2-0F9D58?style=for-the-badge)](https://developer.android.com/training/data-storage/room)
-[![WorkManager](https://img.shields.io/badge/WorkManager-Resumable-0284C7?style=for-the-badge)](https://developer.android.com/topic/libraries/architecture/workmanager)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-007AFF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
+[![Android](https://img.shields.io/badge/Android-API%2026%E2%80%9335-34C759?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-5856D6?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
+[![Google Drive API](https://img.shields.io/badge/Google%20Drive-API%20v3-FF9500?style=flat-square&logo=googledrive&logoColor=white)](https://developers.google.com/drive)
+[![Room DB](https://img.shields.io/badge/Room-SQLite%20v2-30B0C7?style=flat-square)](https://developer.android.com/training/data-storage/room)
+[![WorkManager](https://img.shields.io/badge/WorkManager-Resumable-AF52DE?style=flat-square)](https://developer.android.com/topic/libraries/architecture/workmanager)
 
 <h3>Pool multiple Google Drive accounts into one unified virtual filesystem on Android.</h3>
 
@@ -17,11 +17,11 @@
   <b>ShardDrive</b> (app name <code>DrivePool</code>, package <code>com.drivepool.app</code>) aggregates free storage across all your connected Google Drive accounts, exposes them in a single Material 3 file explorer, and automatically splits oversized files into byte-range shards across accounts when no single Drive can hold them.
 </p>
 
-[How Sharding Works](#-how-file-sharding--pooling-works) •
-[Architecture](#-system-architecture) •
-[Transfer Flow](#-resumable-upload--reassembly-flow) •
-[Database Schema](#-local-room-schema) •
-[Setup](#-getting-started)
+[How Sharding Works](#how-file-sharding--pooling-works) •
+[Architecture](#system-architecture) •
+[Transfer Flow](#resumable-upload--reassembly-flow) •
+[Database Schema](#local-room-schema) •
+[Getting Started](#getting-started)
 
 </div>
 
@@ -40,7 +40,7 @@
 
 ---
 
-## ⚡ How File Sharding & Pooling Works
+## How File Sharding & Pooling Works
 
 When you upload a file, **`ChunkPlanner`** evaluates every active connected account (keeping a **5 MB safety buffer** per Drive) and picks the optimal strategy:
 
@@ -58,17 +58,19 @@ flowchart LR
     F --> H[("Room Virtual Index\nVirtualFile + FilePlacement")]
     G --> H
 
-    style A fill:#0f172a,stroke:#38bdf8,color:#f8fafc
-    style B fill:#1e293b,stroke:#818cf8,color:#f8fafc
-    style C fill:#064e3b,stroke:#34d399,color:#ecfdf5
-    style D fill:#1e1b4b,stroke:#818cf8,color:#eef2ff
-    style E fill:#450a0a,stroke:#f87171,color:#fef2f2
-    style H fill:#0f172a,stroke:#38bdf8,color:#f8fafc
+    style A fill:#FFFFFF,stroke:#D2D2D7,color:#1D1D1F
+    style B fill:#E8F2FF,stroke:#007AFF,color:#004085
+    style C fill:#E9FBF0,stroke:#34C759,color:#14532D
+    style D fill:#EEEEFF,stroke:#5856D6,color:#312E81
+    style E fill:#FFF0F0,stroke:#FF3B30,color:#7F1D1D
+    style F fill:#F5F5F7,stroke:#D2D2D7,color:#1D1D1F
+    style G fill:#F5F5F7,stroke:#D2D2D7,color:#1D1D1F
+    style H fill:#FFFFFF,stroke:#007AFF,color:#1D1D1F
 ```
 
 ---
 
-## 🏗 System Architecture
+## System Architecture
 
 ShardDrive follows a clean layered Android architecture powered by **Jetpack Compose**, **Room**, **WorkManager**, and **Retrofit / OkHttp**:
 
@@ -112,11 +114,16 @@ flowchart TB
     UI --> TS
     WORK --> DOMAIN
     DOMAIN --> DATA
+
+    style UI fill:#F5F5F7,stroke:#E5E5EA,color:#1D1D1F
+    style DOMAIN fill:#F2F8FF,stroke:#B6D7FF,color:#1D1D1F
+    style WORK fill:#F4FBF6,stroke:#B7EBC9,color:#1D1D1F
+    style DATA fill:#F5F5FF,stroke:#D1D0FA,color:#1D1D1F
 ```
 
 ---
 
-## 🔄 Resumable Upload & Reassembly Flow
+## Resumable Upload & Reassembly Flow
 
 Every chunk upload tracks its Google Drive resumable session URI in Room (`TransferJobEntity`), so network drops or rate limits resume from the last committed byte instead of starting over:
 
@@ -150,7 +157,7 @@ sequenceDiagram
 
 ---
 
-## 🗄 Local Room Schema
+## Local Room Schema
 
 `DrivePoolDatabase` (`version = 2`, `exportSchema = true`) persists the entire unified filesystem and resumable transfer state locally:
 
@@ -166,49 +173,7 @@ sequenceDiagram
 
 ---
 
-## 📁 Project Structure
-
-```text
-app/src/main/java/com/drivepool/app/
-├── DrivePoolApp.kt                    # Manual DI container & WorkManager setup
-├── MainActivity.kt                    # Compose entry point
-├── data/
-│   ├── auth/
-│   │   ├── GoogleOAuthManager.kt      # AppAuth OAuth 2.0 flow & token refresh
-│   │   └── KeystoreTokenVault.kt      # AES-256-GCM EncryptedSharedPreferences token store
-│   ├── local/
-│   │   ├── DrivePoolDatabase.kt       # Room v2 database & MIGRATION_1_2
-│   │   ├── BackupSettingsStore.kt     # Wi-Fi / charging backup preferences
-│   │   ├── dao/                       # AccountDao, VirtualTreeDao, TransferDao, BackupDao
-│   │   └── entity/                    # 7 Room entities
-│   ├── remote/
-│   │   ├── AccountDriveClient.kt      # Drive v3 client & 2 MB slice resumable uploads
-│   │   ├── DriveApiService.kt         # Retrofit API definitions
-│   │   └── DriveDto.kt                # Kotlinx Serialization DTOs
-│   └── repository/
-│       ├── AccountRepository.kt       # Account linking & quota sync
-│       └── StoragePoolRepository.kt   # Unified virtual tree, upload & download orchestration
-├── domain/
-│   ├── hash/ChecksumUtil.kt           # SHA-256 file verification
-│   ├── model/                         # AccountStorage, VirtualNode, PoolError
-│   └── planner/
-│       ├── AccountPicker.kt           # Single-account quota selector
-│       └── ChunkPlanner.kt            # Multi-account byte-range shard planner
-├── ui/
-│   ├── navigation/DrivePoolNavHost.kt # Bottom navigation & routes
-│   ├── components/                    # StorageMeterCard, ErrorBanner, ConfirmDeleteDialog
-│   └── screens/                       # files, backup, transfers, accounts, preview
-└── worker/
-    ├── UploadTransferWorker.kt        # Foreground upload worker with retry & notifications
-    ├── DownloadTransferWorker.kt      # Multi-shard download & file reassembly worker
-    ├── PhotoBackupWorker.kt           # Periodic/on-demand media scanner
-    ├── TransferScheduler.kt           # WorkManager constraints & job scheduling
-    └── TransferNotificationHelper.kt  # Progress & completion notifications
-```
-
----
-
-## 🛠 Tech Stack
+## Tech Stack
 
 - **Language & UI:** Kotlin `2.0.21`, Jetpack Compose (BOM `2024.11.00`), Material 3, Navigation Compose, Coil
 - **Local Persistence & Background:** Room `2.6.1`, WorkManager `2.10.0`, AndroidX Security Crypto, DocumentFile
@@ -217,7 +182,7 @@ app/src/main/java/com/drivepool/app/
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
 ### Prerequisites
 - Android Studio (AGP `8.7.3`, `compileSdk 35`, `minSdk 26`, JDK `17`)
