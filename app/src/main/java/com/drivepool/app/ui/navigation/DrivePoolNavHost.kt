@@ -1,0 +1,209 @@
+package com.drivepool.app.ui.navigation
+
+import android.net.Uri
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.drivepool.app.DrivePoolApp
+import com.drivepool.app.ui.screens.accounts.AccountsScreen
+import com.drivepool.app.ui.screens.accounts.AccountsViewModel
+import com.drivepool.app.ui.screens.backup.BackupScreen
+import com.drivepool.app.ui.screens.backup.BackupViewModel
+import com.drivepool.app.ui.screens.files.FilesScreen
+import com.drivepool.app.ui.screens.files.FilesViewModel
+import com.drivepool.app.ui.screens.preview.FilePreviewScreen
+import com.drivepool.app.ui.screens.transfers.TransfersScreen
+import com.drivepool.app.ui.screens.transfers.TransfersViewModel
+
+private object Routes {
+    const val FILES = "files"
+    const val BACKUP = "backup"
+    const val TRANSFERS = "transfers"
+    const val ACCOUNTS = "accounts"
+    const val PREVIEW = "preview/{fileId}/{fileName}/{mimeType}/{size}"
+
+    fun preview(fileId: String, fileName: String, mimeType: String, size: Long): String =
+        "preview/${Uri.encode(fileId)}/${Uri.encode(fileName)}/${Uri.encode(mimeType)}/$size"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+    val appContext = LocalContext.current.applicationContext
+
+    val showChrome = currentRoute in setOf(
+        Routes.FILES,
+        Routes.BACKUP,
+        Routes.TRANSFERS,
+        Routes.ACCOUNTS
+    )
+
+    val filesVm: FilesViewModel = viewModel(
+        factory = FilesViewModel.Factory(
+            container.storagePoolRepository,
+            container.accountRepository,
+            container.transferScheduler
+        )
+    )
+    val backupVm: BackupViewModel = viewModel(
+        factory = BackupViewModel.Factory(
+            appContext,
+            container.database.backupDao(),
+            container.backupSettingsStore,
+            container.transferScheduler
+        )
+    )
+    val transfersVm: TransfersViewModel = viewModel(
+        factory = TransfersViewModel.Factory(
+            container.database.transferDao(),
+            container.transferScheduler
+        )
+    )
+    val accountsVm: AccountsViewModel = viewModel(
+        factory = AccountsViewModel.Factory(container.accountRepository)
+    )
+
+    Scaffold(
+        topBar = {
+            if (showChrome) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            when (currentRoute) {
+                                Routes.BACKUP -> "Photo & Video Backup"
+                                Routes.TRANSFERS -> "Transfers"
+                                Routes.ACCOUNTS -> "Connected Accounts"
+                                else -> "DrivePool"
+                            }
+                        )
+                    }
+                )
+            }
+        },
+        bottomBar = {
+            if (showChrome) {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.FILES,
+                        onClick = {
+                            navController.navigate(Routes.FILES) {
+                                launchSingleTop = true
+                                popUpTo(Routes.FILES)
+                            }
+                        },
+                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                        label = { Text("Files") }
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.BACKUP,
+                        onClick = {
+                            navController.navigate(Routes.BACKUP) {
+                                launchSingleTop = true
+                            }
+                        },
+                        icon = { Icon(Icons.Default.Backup, contentDescription = null) },
+                        label = { Text("Backup") }
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.TRANSFERS,
+                        onClick = {
+                            navController.navigate(Routes.TRANSFERS) {
+                                launchSingleTop = true
+                            }
+                        },
+                        icon = { Icon(Icons.Default.SwapVert, contentDescription = null) },
+                        label = { Text("Transfers") }
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.ACCOUNTS,
+                        onClick = {
+                            navController.navigate(Routes.ACCOUNTS) {
+                                launchSingleTop = true
+                            }
+                        },
+                        icon = { Icon(Icons.Default.AccountCircle, contentDescription = null) },
+                        label = { Text("Accounts") }
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        NavHost(
+            navController = navController,
+            startDestination = Routes.FILES,
+            modifier = Modifier.padding(padding)
+        ) {
+            composable(Routes.FILES) {
+                FilesScreen(
+                    viewModel = filesVm,
+                    onPreviewFile = { file ->
+                        navController.navigate(
+                            Routes.preview(file.id, file.name, file.mimeType, file.totalSize)
+                        )
+                    },
+                    onGoToAccounts = {
+                        navController.navigate(Routes.ACCOUNTS) {
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+
+            composable(Routes.BACKUP) {
+                BackupScreen(viewModel = backupVm)
+            }
+
+            composable(Routes.TRANSFERS) {
+                TransfersScreen(viewModel = transfersVm)
+            }
+
+            composable(Routes.ACCOUNTS) {
+                AccountsScreen(viewModel = accountsVm)
+            }
+
+            composable(
+                route = Routes.PREVIEW,
+                arguments = listOf(
+                    navArgument("fileId") { type = NavType.StringType },
+                    navArgument("fileName") { type = NavType.StringType },
+                    navArgument("mimeType") { type = NavType.StringType },
+                    navArgument("size") { type = NavType.LongType }
+                )
+            ) { entry ->
+                val args = entry.arguments!!
+                FilePreviewScreen(
+                    fileId = Uri.decode(args.getString("fileId").orEmpty()),
+                    fileName = Uri.decode(args.getString("fileName").orEmpty()),
+                    mimeType = Uri.decode(args.getString("mimeType").orEmpty()),
+                    fileSize = args.getLong("size"),
+                    poolRepository = container.storagePoolRepository,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+        }
+    }
+}

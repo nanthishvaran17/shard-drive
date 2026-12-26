@@ -1,0 +1,186 @@
+package com.drivepool.app.data.local
+
+import android.content.Context
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
+import com.drivepool.app.data.auth.GoogleOAuthManager
+import com.drivepool.app.data.auth.KeystoreTokenVault
+import com.drivepool.app.data.local.entity.AccountEntity
+import com.drivepool.app.data.local.entity.BackupFolderEntity
+import com.drivepool.app.data.local.entity.FilePlacementEntity
+import com.drivepool.app.data.local.entity.TransferDirection
+import com.drivepool.app.data.local.entity.TransferJobEntity
+import com.drivepool.app.data.local.entity.TransferState
+import com.drivepool.app.data.local.entity.VirtualFileEntity
+import com.drivepool.app.data.local.entity.VirtualFolderEntity
+import com.drivepool.app.data.remote.AccountDriveClient
+import com.drivepool.app.data.repository.StoragePoolRepository
+import com.drivepool.app.domain.model.AccountStatus
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class VirtualTreeIndexTest {
+
+    private lateinit var db: DrivePoolDatabase
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, DrivePoolDatabase::class.java)
+            .allowMainThreadQueries()
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onCreate(sqliteDb: SupportSQLiteDatabase) {
+                    DrivePoolDatabase.ensureRootSeeded(sqliteDb)
+                }
+            })
+            .build()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `root folder is seeded automatically`() = runTest {
+        val root = db.virtualTreeDao().getFolderById(VirtualFolderEntity.ROOT_FOLDER_ID)
+        assertThat(root).isNotNull()
+        assertThat(root!!.virtualPath).isEqualTo("/")
+    }
+
+    @Test
+    fun `inserting file with placement joins account metadata in query`() = runTest {
+        val account = AccountEntity(
+            accountId = "acc-1",
+            email = "alice@gmail.com",
+            displayName = "Alice",
+            totalBytes = 15_000L,
+            usedBytes = 1_000L,
+            freeBytes = 14_000L,
+            status = AccountStatus.ACTIVE.name
+        )
+        db.accountDao().upsert(account)
+
+        val file = VirtualFileEntity(
+            fileId = "file-1",
+            folderId = VirtualFolderEntity.ROOT_FOLDER_ID,
+            name = "vacation.jpg",
+            virtualPath = "/vacation.jpg",
+            mimeType = "image/jpeg",
+            totalSize = 2_048L,
+            sha256Checksum = "abc123",
+            createdAt = 1L,
+            updatedAt = 1L
+        )
+        val placement = FilePlacementEntity(
+            fileId = "file-1",
+            accountId = "acc-1",
+            driveFileId = "drive-xyz",
+            chunkIndex = 0,
+            chunkSize = 2_048L,
+            chunkChecksum = "abc123",
+            copyIndex = 0
+        )
+        db.virtualTreeDao().insertFileWithPlacements(file, listOf(placement))
+
+        val items = db.virtualTreeDao().observeFilesInFolder(VirtualFolderEntity.ROOT_FOLDER_ID).first()
+        assertThat(items).hasSize(1)
+        assertThat(items[0].file.name).isEqualTo("vacation.jpg")
+        assertThat(items[0].ownerEmail).isEqualTo("alice@gmail.com")
+        assertThat(items[0].ownerStatus).isEqualTo(AccountStatus.ACTIVE.name)
+    }
+
+    @Test
+    fun `deleting file cascades to placements and removing account cleans its indexed files`() = runTest {
+        db.accountDao().upsert(
+            AccountEntity("acc-1", "a@gmail.com", "A", 100L, 10L, 90L)
+        )
+        db.virtualTreeDao().insertFileWithPlacements(
+            VirtualFileEntity("f1", VirtualFolderEntity.ROOT_FOLDER_ID, "doc.pdf", "/doc.pdf", "application/pdf", 10L, "h1", createdAt = 1L, updatedAt = 1L),
+            listOf(FilePlacementEntity(fileId = "f1", accountId = "acc-1", driveFileId = "d1", chunkSize = 10L, chunkChecksum = "h1"))
+        )
+
+        db.virtualTreeDao().deleteFilesOwnedOnlyByAccount("acc-1")
+        db.accountDao().deleteById("acc-1")
+
+        assertThat(db.virtualTreeDao().getFileById("f1")).isNull()
+        assertThat(db.virtualTreeDao().getPlacementsForFile("f1")).isEmpty()
+    }
+
+    @Test
+    fun `virtual folder rename and move updates paths and blocks moving into descendant`() = runTest {
+        val oauth = GoogleOAuthManager(context, KeystoreTokenVault(context))
+        val repo = StoragePoolRepository(
+            context = context,
+            accountDao = db.accountDao(),
+            virtualTreeDao = db.virtualTreeDao(),
+            transferDao = db.transferDao(),
+            driveClient = AccountDriveClient(oauth)
+        )
+        oauth.dispose()
+
+        val parent = repo.createFolder(VirtualFolderEntity.ROOT_FOLDER_ID, "Photos")
+        val child = repo.createFolder(parent.folderId, "2026")
+        val archive = repo.createFolder(VirtualFolderEntity.ROOT_FOLDER_ID, "Archive")
+
+        repo.renameFolder(parent.folderId, "Pictures")
+        val renamedChild = db.virtualTreeDao().getFolderById(child.folderId)!!
+        assertThat(renamedChild.virtualPath).isEqualTo("/Pictures/2026")
+
+        // Moving a folder into its own subfolder must throw
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repo.moveFolder(parent.folderId, child.folderId)
+            }
+        }
+
+        // Moving into Archive updates both parent and descendant paths
+        repo.moveFolder(parent.folderId, archive.folderId)
+        val movedChild = db.virtualTreeDao().getFolderById(child.folderId)!!
+        assertThat(movedChild.virtualPath).isEqualTo("/Archive/Pictures/2026")
+    }
+
+    @Test
+    fun `backup folders and resumable transfer jobs persist in local database`() = runTest {
+        db.backupDao().upsertBackupFolder(
+            BackupFolderEntity(treeUri = "content://tree/DCIM", displayName = "Camera", enabled = true)
+        )
+        val enabledFolders = db.backupDao().getEnabledBackupFolders()
+        assertThat(enabledFolders).hasSize(1)
+        assertThat(enabledFolders[0].displayName).isEqualTo("Camera")
+
+        db.transferDao().upsert(
+            TransferJobEntity(
+                jobId = "job-1",
+                direction = TransferDirection.UPLOAD.name,
+                fileName = "movie.mkv",
+                sourceUri = "content://media/1",
+                targetFolderId = VirtualFolderEntity.ROOT_FOLDER_ID,
+                totalBytes = 10_000L,
+                bytesTransferred = 4_000L,
+                currentChunkIndex = 1,
+                totalChunks = 2,
+                activeSessionUri = "https://www.googleapis.com/upload/session/abc",
+                state = TransferState.PAUSED_RETRY.name
+            )
+        )
+
+        val job = db.transferDao().getById("job-1")!!
+        assertThat(job.activeSessionUri).isEqualTo("https://www.googleapis.com/upload/session/abc")
+        assertThat(job.bytesTransferred).isEqualTo(4_000L)
+        assertThat(job.totalChunks).isEqualTo(2)
+    }
+}
