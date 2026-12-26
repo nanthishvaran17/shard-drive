@@ -76,6 +76,7 @@ class StoragePoolRepository(
     private val rebalancePlanner: RebalancePlanner = RebalancePlanner()
 ) {
     private val manifestJson = Json { prettyPrint = true }
+    private val lenientJson = Json { ignoreUnknownKeys = true }
 
     @Serializable
     data class ChunkManifestEntry(
@@ -312,6 +313,9 @@ class StoragePoolRepository(
             }
         }
 
+    fun observeTransfers(): Flow<List<TransferJobEntity>> =
+        transferDao.observeAll()
+
     suspend fun getFolder(folderId: String): VirtualFolderEntity? =
         virtualTreeDao.getFolderById(folderId)
 
@@ -470,11 +474,23 @@ class StoragePoolRepository(
         val jobId = existingJobId ?: UUID.randomUUID().toString()
         val existingJob = transferDao.getById(jobId)
 
-        val tempFile = File.createTempFile("upload_", "_${meta.displayName}", context.cacheDir)
+        val safeTempSuffix = meta.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(60)
+        val tempFile = File.createTempFile("upload_", "_$safeTempSuffix", context.cacheDir)
         try {
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                tempFile.outputStream().use { out -> input.copyTo(out) }
-            } ?: error("Unable to read selected file from device.")
+            if (meta.mimeType.startsWith("application/vnd.google-apps.")) {
+                error("Google Docs/Sheets/Slides virtual files cannot be uploaded directly. Export/save a local .docx or .pdf copy first.")
+            }
+            val copiedStream = runCatching {
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    tempFile.outputStream().use { out -> input.copyTo(out) }
+                    true
+                } ?: false
+            }.getOrElse { err ->
+                error("Unable to read selected file (${err.message ?: "permission denied or virtual file"}). Save a local copy and retry.")
+            }
+            if (!copiedStream) {
+                error("Unable to read selected file from device.")
+            }
 
             val fileSize = tempFile.length()
             val fullSha256 = ChecksumUtil.sha256Hex(tempFile)
@@ -1119,7 +1135,7 @@ class StoragePoolRepository(
             runCatching {
                 val baos = java.io.ByteArrayOutputStream()
                 driveClient.downloadFile(account.accountId, account.email, manifestDto.id, baos)
-                val manifest = Json { ignoreUnknownKeys = true }
+                val manifest = lenientJson
                     .decodeFromString<SplitFileManifest>(baos.toString(Charsets.UTF_8.name()))
                 val firstChunk = manifest.chunks.firstOrNull() ?: return@runCatching
                 val firstAcc = accountsByEmail[firstChunk.accountEmail.lowercase()] ?: return@runCatching

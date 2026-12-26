@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.drivepool.app.data.local.entity.TransferDirection
+import com.drivepool.app.data.local.entity.TransferState
 import com.drivepool.app.data.local.entity.VirtualFolderEntity
 import com.drivepool.app.data.repository.AccountRepository
 import com.drivepool.app.data.repository.FileTypeFilter
@@ -62,6 +64,52 @@ class FilesViewModel(
     private val transferLabel = MutableStateFlow<String?>(null)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val errorMessage = MutableStateFlow<String?>(null)
+    private val trackedUploadJobIds = MutableStateFlow<Set<String>>(emptySet())
+
+    init {
+        viewModelScope.launch {
+            poolRepository.observeTransfers().collect { jobs ->
+                val tracked = trackedUploadJobIds.value
+                if (tracked.isEmpty()) return@collect
+
+                val trackedJobs = jobs.filter {
+                    it.jobId in tracked && it.direction == TransferDirection.UPLOAD.name
+                }
+                val active = trackedJobs.firstOrNull {
+                    it.state == TransferState.QUEUED.name || it.state == TransferState.RUNNING.name
+                }
+                if (active != null) {
+                    val pct = if (active.totalBytes > 0L) {
+                        (active.bytesTransferred.toFloat() / active.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    transferProgress.value = pct
+                    transferLabel.value = "Uploading ${active.fileName}..."
+                } else {
+                    transferProgress.value = null
+                    transferLabel.value = null
+                }
+
+                val finishedIds = mutableSetOf<String>()
+                for (job in trackedJobs) {
+                    when (job.state) {
+                        TransferState.COMPLETED.name -> {
+                            finishedIds += job.jobId
+                            statusMessage.value = "Added \"${job.fileName}\" to folder."
+                        }
+                        TransferState.FAILED.name, TransferState.PAUSED_RETRY.name -> {
+                            finishedIds += job.jobId
+                            errorMessage.value = job.errorMessage ?: "Upload failed for ${job.fileName}."
+                        }
+                    }
+                }
+                if (finishedIds.isNotEmpty()) {
+                    trackedUploadJobIds.value = tracked - finishedIds
+                }
+            }
+        }
+    }
 
     private val nodesFlow = currentFolderId.flatMapLatest { folderId ->
         breadcrumbs.value = poolRepository.getBreadcrumbs(folderId)
@@ -215,10 +263,11 @@ class FilesViewModel(
         viewModelScope.launch {
             errorMessage.value = null
             try {
-                transferScheduler.enqueueUpload(
+                val jobId = transferScheduler.enqueueUpload(
                     sourceUri = uri,
                     targetFolderId = currentFolderId.value
                 )
+                trackedUploadJobIds.value = trackedUploadJobIds.value + jobId
                 statusMessage.value = "Upload started in background. See notification or Transfers tab."
             } catch (err: Exception) {
                 errorMessage.value = err.message ?: "Unable to queue upload."

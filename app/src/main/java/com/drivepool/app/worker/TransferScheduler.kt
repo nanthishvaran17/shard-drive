@@ -1,6 +1,7 @@
 package com.drivepool.app.worker
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -38,6 +39,12 @@ class TransferScheduler(
         lastModified: Long = 0L,
         existingJobId: String? = null
     ): String {
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                sourceUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
         val meta = poolRepository.inspectUri(sourceUri)
         val jobId = existingJobId ?: UUID.randomUUID().toString()
         val existing = transferDao.getById(jobId)
