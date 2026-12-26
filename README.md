@@ -34,9 +34,10 @@
 | **Unified Virtual Filesystem** | Browse folders & files across all linked Google Drives as one seamless tree backed by **Room v2** (`VirtualFolderEntity` + `VirtualFileEntity`). |
 | **Smart Byte-Range Sharding** | **`ChunkPlanner`** keeps a 5 MB safety buffer per Drive, fits small files on the best single account, and splits oversized files (`>= 1 MB` chunks) across multiple accounts. |
 | **Resumable 2 MB Slice Engine** | **`AccountDriveClient`** & **`UploadTransferWorker`** persist `activeSessionUri` in Room and recover seamlessly from `308 Resume Incomplete` responses. |
-| **Multi-Copy Redundancy** | **`RedundancyPlanner`** replicates critical files across **1×, 2×, or 3×** distinct active accounts for zero-single-point-of-failure durability. |
+| **Multi-Copy Redundancy & Failover** | **`RedundancyPlanner`** replicates uploads across **1×, 2×, or 3×** distinct active accounts with automatic failover during downloads if an account goes offline. |
 | **Smart Pool Rebalancing** | **`RebalancePlanner`** & **`RebalanceWorker`** balance fill ratios across connected accounts automatically to prevent one Drive from filling up first. |
-| **Biometric + PIN App Lock** | **`AppLockManager`** protects access with biometric unlock and a 4–6 digit PIN stored as a salted SHA-256 hash inside Keystore-encrypted prefs. |
+| **Duplicate Finder (`ToolsScreen`)** | Scans virtual files by checksum (`DuplicateGroup`) so you can review and clean up redundant copies across the pool. |
+| **Biometric + PIN App Lock** | **`AppLockManager`** & **`LockScreen`** protect the app with AndroidX Biometric unlock and a 4–6 digit PIN stored as a salted SHA-256 hash in Keystore prefs. |
 | **Keystore OAuth 2.0 Vault** | **`KeystoreTokenVault`** secures AppAuth access & refresh tokens locally with **Android Keystore (`AES-256-GCM`)**. |
 | **Automated Media Backup** | **`PhotoBackupWorker`** scans selected folders with Wi-Fi / charging constraints and SHA-256 deduplication (`BackedUpMediaEntity`). |
 
@@ -106,9 +107,11 @@ flowchart TB
         F["FilesScreen"]
         B["BackupScreen"]
         T["TransfersScreen"]
+        TL["ToolsScreen"]
         A["AccountsScreen"]
         P["FilePreviewScreen"]
-        NAV --> F & B & T & A & P
+        L["LockScreen"]
+        NAV --> F & B & T & TL & A & P & L
     end
 
     subgraph DOMAIN["Domain & Planning Layer"]
@@ -171,7 +174,7 @@ flowchart TB
 ## Tech Stack
 
 - **Language & UI:** Kotlin `2.0.21`, Jetpack Compose (BOM `2024.11.00`), Material 3, Navigation Compose, Coil
-- **Local Persistence & Background:** Room `2.6.1`, WorkManager `2.10.0`, AndroidX Security Crypto, DocumentFile
+- **Local Persistence & Background:** Room `2.6.1`, WorkManager `2.10.0`, AndroidX Biometric, AndroidX Security Crypto, DocumentFile
 - **Networking & Auth:** Retrofit `2.11.0`, OkHttp `4.12.0`, Kotlinx Serialization `1.7.3`, AppAuth `0.11.1`
 - **Testing:** JUnit 4, Robolectric `4.13`, AndroidX Room Testing, Kotlinx Coroutines Test, Google Truth
 
@@ -193,13 +196,13 @@ flowchart TB
    ```properties
    GOOGLE_OAUTH_CLIENT_ID=1234567890-xxxx.apps.googleusercontent.com
    ```
-   > Gradle automatically configures `appAuthRedirectScheme` and `OAUTH_REDIRECT_URI` from `GOOGLE_OAUTH_CLIENT_ID` at build time.
+   > Gradle automatically configures `appAuthRedirectScheme` and `OAUTH_REDIRECT_URI` from `GOOGLE_OAUTH_CLIENT_ID` at build time. The **Connected Accounts** screen also surfaces your app's signing SHA-1 fingerprint (`AppSignatureUtil`) for quick Google Cloud Console setup.
 3. **Build & run unit tests:**
    ```bash
    ./gradlew assembleDebug
    ./gradlew testDebugUnitTest
    ```
-   Unit tests verify `AccountPickerTest`, `ChunkPlannerTest`, and `VirtualTreeIndexTest` using Robolectric & Truth.
+   Unit tests verify `AccountPickerTest`, `ChunkPlannerTest`, `Phase3PlannersTest`, and `VirtualTreeIndexTest` using Robolectric & Truth.
 
 ---
 
