@@ -36,7 +36,8 @@ data class DriveFileDto(
     val size: String? = null,
     val sha256Checksum: String? = null,
     val modifiedTime: String? = null,
-    val parents: List<String>? = null
+    val parents: List<String>? = null,
+    val trashed: Boolean? = null
 )
 
 @Serializable

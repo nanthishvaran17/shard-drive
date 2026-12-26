@@ -86,7 +86,13 @@ class AccountDriveClient(
         existingFolderId: String?
     ): String = executeAuthenticated(accountId, accountEmail) { bearer ->
         if (!existingFolderId.isNullOrBlank()) {
-            return@executeAuthenticated existingFolderId
+            val checkResp = api.getFileMetadata(bearer, existingFolderId)
+            if (checkResp.isSuccessful && checkResp.body()?.trashed != true) {
+                return@executeAuthenticated existingFolderId
+            }
+            if (checkResp.code() == 401) {
+                throw PoolError.AccountSignedOut(accountId, accountEmail)
+            }
         }
         val query =
             "name = '$DRIVE_POOL_FOLDER_NAME' and mimeType = '$FOLDER_MIME_TYPE' and trashed = false"
@@ -209,6 +215,24 @@ class AccountDriveClient(
                 }
             }
 
+            if (byteLength == 0L) {
+                val created = unwrapOrThrow(
+                    api.createMetadataOnly(
+                        bearer,
+                        DriveCreateMetadataRequest(
+                            name = remoteFileName,
+                            mimeType = mimeType,
+                            parents = listOf(parentDriveFolderId)
+                        )
+                    ),
+                    accountId,
+                    accountEmail,
+                    byteLength
+                )
+                onProgress(0L, 0L)
+                return@executeAuthenticated created
+            }
+
             if (sessionUri.isNullOrBlank()) {
                 val startResp = api.startResumableUpload(
                     bearerToken = bearer,
@@ -226,16 +250,6 @@ class AccountDriveClient(
                 sessionUri = startResp.headers()["Location"]
                     ?: throw PoolError.DriveApiError(startResp.code(), "Missing resumable upload Location header.")
                 onSessionCreated(sessionUri)
-            }
-
-            if (byteLength == 0L) {
-                val emptyBody = ByteArray(0).toRequestBody(mimeType.toMediaTypeOrNull())
-                val uploadResp = api.uploadToResumableSession(
-                    sessionUri = sessionUri,
-                    contentRange = "bytes */0",
-                    fileBody = emptyBody
-                )
-                return@executeAuthenticated unwrapOrThrow(uploadResp, accountId, accountEmail, byteLength)
             }
 
             // Upload in 2 MB slices (multiple of 256 KB as required by Google Drive resumable API)

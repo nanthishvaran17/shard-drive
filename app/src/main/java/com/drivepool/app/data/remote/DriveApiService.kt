@@ -33,6 +33,13 @@ interface DriveApiService {
         @Query("pageToken") pageToken: String? = null
     ): Response<DriveFileListResponse>
 
+    @GET("drive/v3/files/{fileId}")
+    suspend fun getFileMetadata(
+        @Header("Authorization") bearerToken: String,
+        @Path("fileId") fileId: String,
+        @Query("fields") fields: String = "id,name,mimeType,trashed"
+    ): Response<DriveFileDto>
+
     @POST("drive/v3/files")
     suspend fun createMetadataOnly(
         @Header("Authorization") bearerToken: String,
