@@ -22,20 +22,25 @@ data class SecuritySettings(
  * Manages app lock (PIN stored as salted SHA-256 hash inside Keystore-encrypted prefs + biometric flag)
  * and Phase 3 pool preferences (default redundancy copies & smart rebalancing).
  */
-class AppLockManager(context: Context) {
+class AppLockManager(
+    context: Context,
+    prefsOverride: SharedPreferences? = null
+) {
 
     private val encryptedPrefs: SharedPreferences by lazy {
-        val masterKey = MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
+        prefsOverride ?: run {
+            val masterKey = MasterKey.Builder(context.applicationContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
 
-        EncryptedSharedPreferences.create(
-            context.applicationContext,
-            "drivepool_security_prefs",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+            EncryptedSharedPreferences.create(
+                context.applicationContext,
+                "drivepool_security_prefs",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
     }
 
     private val _settings = MutableStateFlow(readSettings())

@@ -47,7 +47,7 @@ interface DriveApiService {
         @Query("fields") fields: String = "id,name,mimeType,size"
     ): Response<DriveFileDto>
 
-    @POST("https://www.googleapis.com/upload/drive/v3/files")
+    @POST("upload/drive/v3/files")
     suspend fun startResumableUpload(
         @Header("Authorization") bearerToken: String,
         @Header("X-Upload-Content-Type") contentType: String,

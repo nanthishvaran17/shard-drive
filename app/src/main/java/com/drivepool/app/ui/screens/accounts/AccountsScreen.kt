@@ -140,7 +140,12 @@ fun AccountsScreen(
             ) {
                 Button(
                     onClick = {
-                        viewModel.createSignInIntent()?.let { authLauncher.launch(it) }
+                        viewModel.createSignInIntent()?.let { intent ->
+                            runCatching { authLauncher.launch(intent) }
+                                .onFailure {
+                                    viewModel.reportError("No browser found on this device to complete Google Sign-In.")
+                                }
+                        }
                     },
                     enabled = !state.isBusy,
                     shape = RoundedCornerShape(14.dp),
@@ -214,7 +219,12 @@ fun AccountsScreen(
                     account = account,
                     avatarColor = AvatarPalette[index % AvatarPalette.size],
                     onReauth = {
-                        viewModel.createSignInIntent(account.email)?.let { authLauncher.launch(it) }
+                        viewModel.createSignInIntent(account.email)?.let { intent ->
+                            runCatching { authLauncher.launch(intent) }
+                                .onFailure {
+                                    viewModel.reportError("No browser found on this device to complete Google Sign-In.")
+                                }
+                        }
                     },
                     onRemoveClick = { pendingRemove = account }
                 )

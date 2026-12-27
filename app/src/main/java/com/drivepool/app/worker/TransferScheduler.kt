@@ -108,6 +108,12 @@ class TransferScheduler(
         fileSize: Long,
         destUri: Uri
     ): String {
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(
+                destUri,
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
         val jobId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         transferDao.upsert(

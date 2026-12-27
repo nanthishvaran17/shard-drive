@@ -440,7 +440,11 @@ fun FilesScreen(
                                             setDataAndType(uri, node.mimeType)
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
-                                        runCatching { context.startActivity(intent) }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(intent, "Open ${node.name}"))
+                                        }.onFailure {
+                                            viewModel.reportError("No app found on this phone to open ${node.name} (${node.mimeType}).")
+                                        }
                                     }
                                 }
                             },
@@ -847,25 +851,41 @@ private fun MoveToFolderDialog(
     onSelectFolder: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val eligibleFolders = remember(node, folders) {
+        folders.filter { folder ->
+            if (folder.id == node.id || folder.id == node.parentId) return@filter false
+            if (node is VirtualNode.Folder) {
+                val prefix = node.virtualPath.trimEnd('/') + "/"
+                if (folder.virtualPath == node.virtualPath || folder.virtualPath.startsWith(prefix)) {
+                    return@filter false
+                }
+            }
+            true
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Move \"${node.name}\" to...") },
         text = {
-            LazyColumn(modifier = Modifier.height(260.dp)) {
-                items(
-                    folders.filter { it.id != node.id && it.id != node.parentId },
-                    key = { it.id }
-                ) { folder ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectFolder(folder.id) }
-                            .padding(vertical = 10.dp, horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Folder, contentDescription = null)
-                        Spacer(Modifier.width(10.dp))
-                        Text(folder.virtualPath)
+            if (eligibleFolders.isEmpty()) {
+                Text(
+                    text = "No other folders available. Create another folder first.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            } else {
+                LazyColumn(modifier = Modifier.height(260.dp)) {
+                    items(eligibleFolders, key = { it.id }) { folder ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectFolder(folder.id) }
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Folder, contentDescription = null)
+                            Spacer(Modifier.width(10.dp))
+                            Text(folder.virtualPath)
+                        }
                     }
                 }
             }

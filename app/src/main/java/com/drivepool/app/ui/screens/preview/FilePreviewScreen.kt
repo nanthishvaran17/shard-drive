@@ -91,7 +91,7 @@ fun FilePreviewScreen(
     }
 
     val saveAsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(mimeType)
+        contract = ActivityResultContracts.CreateDocument(mimeType.ifBlank { "*/*" })
     ) { uri ->
         val local = downloadedFile
         if (uri != null && local != null) {

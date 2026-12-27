@@ -25,7 +25,9 @@ import java.util.concurrent.TimeUnit
  * and clear error mapping (offline, signed-out/expired token, quota full, rate limit).
  */
 class AccountDriveClient(
-    private val oauthManager: GoogleOAuthManager
+    private val oauthManager: GoogleOAuthManager,
+    baseUrl: String = "https://www.googleapis.com/",
+    private val tokenProvider: (suspend (String) -> String?)? = null
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -44,7 +46,7 @@ class AccountDriveClient(
         .build()
 
     private val api: DriveApiService = Retrofit.Builder()
-        .baseUrl("https://www.googleapis.com/")
+        .baseUrl(baseUrl)
         .client(okHttp)
         .addConverterFactory(json.asConverterFactory("application/json".toMediaTypeOrNull()!!))
         .build()
@@ -397,7 +399,7 @@ class AccountDriveClient(
         accountEmail: String,
         block: suspend (bearerToken: String) -> T
     ): T {
-        val token = oauthManager.refreshAccessToken(accountId)
+        val token = tokenProvider?.invoke(accountId) ?: oauthManager.refreshAccessToken(accountId)
             ?: throw PoolError.AccountSignedOut(accountId, accountEmail)
         return try {
             block("Bearer $token")

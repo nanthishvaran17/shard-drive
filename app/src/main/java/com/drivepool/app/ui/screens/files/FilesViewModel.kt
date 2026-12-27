@@ -403,6 +403,10 @@ class FilesViewModel(
         errorMessage.value = null
     }
 
+    fun reportError(message: String) {
+        errorMessage.value = message
+    }
+
     class Factory(
         private val poolRepository: StoragePoolRepository,
         private val accountRepository: AccountRepository,

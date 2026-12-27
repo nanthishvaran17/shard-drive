@@ -108,6 +108,10 @@ class AccountsViewModel(
         errorMessage.value = null
     }
 
+    fun reportError(message: String) {
+        errorMessage.value = message
+    }
+
     class Factory(
         private val accountRepository: AccountRepository,
         private val poolRepository: StoragePoolRepository

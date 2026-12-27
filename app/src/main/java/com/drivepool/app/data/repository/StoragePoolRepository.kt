@@ -1392,16 +1392,29 @@ class StoragePoolRepository(
     private fun readUriMetadata(resolver: ContentResolver, uri: Uri): UriMetadata {
         var name: String? = null
         var size = 0L
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0) name = cursor.getString(nameIdx)
-                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0) name = cursor.getString(nameIdx)
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                    }
+                }
+        } else if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            uri.path?.let { path ->
+                val f = File(path)
+                if (f.exists()) {
+                    name = f.name
+                    size = f.length()
                 }
             }
-        val resolvedName = name?.takeIf { it.isNotBlank() } ?: "file_${System.currentTimeMillis()}"
+        }
+        val pathFallback = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+        val resolvedName = name?.takeIf { it.isNotBlank() }
+            ?: pathFallback
+            ?: "file_${System.currentTimeMillis()}"
         val resolvedMime = resolver.getType(uri)
             ?: MimeTypeMap.getFileExtensionFromUrl(resolvedName)
                 ?.lowercase()
