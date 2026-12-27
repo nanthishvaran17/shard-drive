@@ -85,13 +85,14 @@ fun DrivePoolBrandHeader(
     subtitle: String? = null
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        DrivePoolLogoMark(size = 34.dp)
+        DrivePoolLogoMark(size = 36.dp)
         Spacer(Modifier.width(10.dp))
         Column {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(

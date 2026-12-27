@@ -121,41 +121,75 @@ class FilesViewModel(
             poolRepository.searchFiles(q, filter)
         }
 
-    val uiState: StateFlow<FilesUiState> = combine(
+    private data class BrowserSnapshot(
+        val currentFolderId: String,
+        val breadcrumbs: List<VirtualFolderEntity>,
+        val nodes: List<VirtualNode>,
+        val allFolders: List<VirtualNode.Folder>,
+        val poolSummary: PoolSummary
+    )
+
+    private data class FilterSnapshot(
+        val query: String,
+        val typeFilter: FileTypeFilter,
+        val sortOrder: SortOrder,
+        val searchResults: List<VirtualNode.FileItem>
+    )
+
+    private data class TransferUiSnapshot(
+        val progress: Float?,
+        val label: String?,
+        val statusMessage: String?,
+        val errorMessage: String?
+    )
+
+    private val browserFlow = combine(
         currentFolderId,
         breadcrumbs,
         nodesFlow,
         poolRepository.observeAllFolders(),
-        accountRepository.observePoolSummary(),
+        accountRepository.observePoolSummary()
+    ) { folderId, crumbs, nodes, folders, summary ->
+        BrowserSnapshot(folderId, crumbs, nodes, folders, summary)
+    }
+
+    private val filterFlow = combine(
         searchQuery,
         typeFilter,
         sortOrder,
-        searchFlow,
+        searchFlow
+    ) { q, filter, order, results ->
+        FilterSnapshot(q, filter, order, results)
+    }
+
+    private val transferUiFlow = combine(
         transferProgress,
         transferLabel,
         statusMessage,
         errorMessage
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val rawNodes = values[2] as List<VirtualNode>
-        val order = values[7] as SortOrder
-        @Suppress("UNCHECKED_CAST")
-        val rawSearch = values[8] as List<VirtualNode.FileItem>
+    ) { progress, label, status, error ->
+        TransferUiSnapshot(progress, label, status, error)
+    }
 
+    val uiState: StateFlow<FilesUiState> = combine(
+        browserFlow,
+        filterFlow,
+        transferUiFlow
+    ) { browser, filter, transfer ->
         FilesUiState(
-            currentFolderId = values[0] as String,
-            breadcrumbs = values[1] as List<VirtualFolderEntity>,
-            nodes = sortNodes(rawNodes, order),
-            allFolders = values[3] as List<VirtualNode.Folder>,
-            poolSummary = values[4] as PoolSummary,
-            searchQuery = values[5] as String,
-            typeFilter = values[6] as FileTypeFilter,
-            sortOrder = order,
-            searchResults = sortFiles(rawSearch, order),
-            transferProgress = values[9] as Float?,
-            transferLabel = values[10] as String?,
-            statusMessage = values[11] as String?,
-            errorMessage = values[12] as String?
+            currentFolderId = browser.currentFolderId,
+            breadcrumbs = browser.breadcrumbs,
+            nodes = sortNodes(browser.nodes, filter.sortOrder),
+            allFolders = browser.allFolders,
+            poolSummary = browser.poolSummary,
+            searchQuery = filter.query,
+            typeFilter = filter.typeFilter,
+            sortOrder = filter.sortOrder,
+            searchResults = sortFiles(filter.searchResults, filter.sortOrder),
+            transferProgress = transfer.progress,
+            transferLabel = transfer.label,
+            statusMessage = transfer.statusMessage,
+            errorMessage = transfer.errorMessage
         )
     }.stateIn(
         scope = viewModelScope,

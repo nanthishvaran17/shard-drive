@@ -1,6 +1,7 @@
 package com.drivepool.app.ui.navigation
 
 import android.net.Uri
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -8,17 +9,24 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -28,6 +36,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.drivepool.app.DrivePoolApp
+import com.drivepool.app.data.local.entity.TransferState
+import com.drivepool.app.domain.model.AccountStatus
 import com.drivepool.app.ui.components.DrivePoolBrandHeader
 import com.drivepool.app.ui.screens.accounts.AccountsScreen
 import com.drivepool.app.ui.screens.accounts.AccountsViewModel
@@ -116,72 +126,124 @@ fun DrivePoolNavHost(container: DrivePoolApp.AppContainer) {
         )
     )
 
+    val transferJobs by transfersVm.jobs.collectAsStateWithLifecycle()
+    val accountsState by accountsVm.uiState.collectAsStateWithLifecycle()
+    val activeTransferCount = transferJobs.count {
+        it.state == TransferState.QUEUED.name ||
+            it.state == TransferState.RUNNING.name ||
+            it.state == TransferState.PAUSED_RETRY.name
+    }
+    val accountWarning = accountsState.summary.isLowSpaceAlert ||
+        accountsState.accounts.any { it.status == AccountStatus.NEEDS_REAUTH }
+
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (showChrome) {
-                TopAppBar(
-                    title = {
-                        val subtitle = when (currentRoute) {
-                            Routes.BACKUP -> "Photo & Video Backup"
-                            Routes.TRANSFERS -> "Background Transfers"
-                            Routes.TOOLS -> "Pool Tools & Security"
-                            Routes.ACCOUNTS -> "Connected Accounts"
-                            else -> "Unified Multi-Drive Storage"
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        title = {
+                            val subtitle = when (currentRoute) {
+                                Routes.BACKUP -> "Photo & Video Backup"
+                                Routes.TRANSFERS -> "Background Transfers"
+                                Routes.TOOLS -> "Pool Tools & Security"
+                                Routes.ACCOUNTS -> "Connected Accounts"
+                                else -> "Unified Multi-Drive Storage"
+                            }
+                            DrivePoolBrandHeader(
+                                title = "DrivePool",
+                                subtitle = subtitle
+                            )
                         }
-                        DrivePoolBrandHeader(
-                            title = "DrivePool",
-                            subtitle = subtitle
-                        )
-                    }
-                )
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
             }
         },
         bottomBar = {
             if (showChrome) {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = currentRoute == Routes.FILES,
-                        onClick = {
-                            navController.navigate(Routes.FILES) {
-                                launchSingleTop = true
-                                popUpTo(Routes.FILES)
-                            }
-                        },
-                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                        label = { Text("Files") }
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == Routes.BACKUP,
-                        onClick = {
-                            navController.navigate(Routes.BACKUP) { launchSingleTop = true }
-                        },
-                        icon = { Icon(Icons.Default.Backup, contentDescription = null) },
-                        label = { Text("Backup") }
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == Routes.TRANSFERS,
-                        onClick = {
-                            navController.navigate(Routes.TRANSFERS) { launchSingleTop = true }
-                        },
-                        icon = { Icon(Icons.Default.SwapVert, contentDescription = null) },
-                        label = { Text("Transfers") }
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == Routes.TOOLS,
-                        onClick = {
-                            navController.navigate(Routes.TOOLS) { launchSingleTop = true }
-                        },
-                        icon = { Icon(Icons.Default.Build, contentDescription = null) },
-                        label = { Text("Tools") }
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == Routes.ACCOUNTS,
-                        onClick = {
-                            navController.navigate(Routes.ACCOUNTS) { launchSingleTop = true }
-                        },
-                        icon = { Icon(Icons.Default.AccountCircle, contentDescription = null) },
-                        label = { Text("Accounts") }
-                    )
+                val navItemColors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        NavigationBarItem(
+                            selected = currentRoute == Routes.FILES,
+                            colors = navItemColors,
+                            onClick = {
+                                navController.navigate(Routes.FILES) {
+                                    launchSingleTop = true
+                                    popUpTo(Routes.FILES)
+                                }
+                            },
+                            icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                            label = { Text("Files", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                        )
+                        NavigationBarItem(
+                            selected = currentRoute == Routes.BACKUP,
+                            colors = navItemColors,
+                            onClick = {
+                                navController.navigate(Routes.BACKUP) { launchSingleTop = true }
+                            },
+                            icon = { Icon(Icons.Default.Backup, contentDescription = null) },
+                            label = { Text("Backup", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                        )
+                        NavigationBarItem(
+                            selected = currentRoute == Routes.TRANSFERS,
+                            colors = navItemColors,
+                            onClick = {
+                                navController.navigate(Routes.TRANSFERS) { launchSingleTop = true }
+                            },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (activeTransferCount > 0) {
+                                            Badge { Text(activeTransferCount.toString()) }
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Default.SwapVert, contentDescription = null)
+                                }
+                            },
+                            label = { Text("Transfers", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                        )
+                        NavigationBarItem(
+                            selected = currentRoute == Routes.TOOLS,
+                            colors = navItemColors,
+                            onClick = {
+                                navController.navigate(Routes.TOOLS) { launchSingleTop = true }
+                            },
+                            icon = { Icon(Icons.Default.Build, contentDescription = null) },
+                            label = { Text("Tools", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                        )
+                        NavigationBarItem(
+                            selected = currentRoute == Routes.ACCOUNTS,
+                            colors = navItemColors,
+                            onClick = {
+                                navController.navigate(Routes.ACCOUNTS) { launchSingleTop = true }
+                            },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (accountWarning) {
+                                            Badge()
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Default.AccountCircle, contentDescription = null)
+                                }
+                            },
+                            label = { Text("Accounts", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                        )
+                    }
                 }
             }
         }

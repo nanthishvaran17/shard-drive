@@ -4,6 +4,8 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,10 +17,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -39,15 +43,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +79,7 @@ import com.drivepool.app.domain.model.formatBytes
 import com.drivepool.app.ui.components.ConfirmDeleteDialog
 import com.drivepool.app.ui.components.DrivePoolLogoMark
 import com.drivepool.app.ui.components.ErrorBanner
+import com.drivepool.app.ui.components.StatusBanner
 import com.drivepool.app.ui.components.StorageMeterCard
 import java.text.DateFormat
 import java.util.Date
@@ -118,12 +127,16 @@ fun FilesScreen(
 
     Scaffold(
         modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { pickUploadLauncher.launch(arrayOf("*/*")) }
-            ) {
-                Icon(Icons.Default.CloudUpload, contentDescription = "Upload file")
-            }
+            ExtendedFloatingActionButton(
+                onClick = { pickUploadLauncher.launch(arrayOf("*/*")) },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(16.dp),
+                icon = { Icon(Icons.Default.CloudUpload, contentDescription = null) },
+                text = { Text("Upload", style = MaterialTheme.typography.labelLarge) }
+            )
         }
     ) { innerPadding ->
         Column(
@@ -145,7 +158,12 @@ fun FilesScreen(
                 OutlinedTextField(
                     value = state.searchQuery,
                     onValueChange = viewModel::setSearchQuery,
-                    placeholder = { Text("Search across all accounts...") },
+                    placeholder = {
+                        Text(
+                            "Search files across all Drives...",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (state.searchQuery.isNotEmpty()) {
@@ -154,20 +172,38 @@ fun FilesScreen(
                             }
                         }
                     },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    shape = RoundedCornerShape(14.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
 
-                IconButton(
-                    onClick = viewModel::syncFromDrive,
-                    enabled = state.poolSummary.accountCount > 0
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    Icon(Icons.Default.CloudSync, contentDescription = "Sync files from Drive")
+                    IconButton(
+                        onClick = viewModel::syncFromDrive,
+                        enabled = state.poolSummary.accountCount > 0
+                    ) {
+                        Icon(Icons.Default.CloudSync, contentDescription = "Sync files from Drive")
+                    }
                 }
 
                 Box {
-                    IconButton(onClick = { showSortMenu = true }) {
-                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort files")
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort files")
+                        }
                     }
                     DropdownMenu(
                         expanded = showSortMenu,
@@ -194,14 +230,30 @@ fun FilesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FileTypeFilter.entries.forEach { filter ->
                     FilterChip(
                         selected = state.typeFilter == filter,
                         onClick = { viewModel.setTypeFilter(filter) },
-                        label = { Text(filter.label) }
+                        shape = RoundedCornerShape(20.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.onSurface,
+                            selectedLabelColor = MaterialTheme.colorScheme.surface,
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = state.typeFilter == filter,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        label = {
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     )
                 }
             }
@@ -221,29 +273,7 @@ fun FilesScreen(
             }
 
             state.statusMessage?.let { msg ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = viewModel::dismissStatus) {
-                            Text("OK")
-                        }
-                    }
-                }
+                StatusBanner(message = msg, onDismiss = viewModel::dismissStatus)
                 Spacer(Modifier.height(8.dp))
             }
 
@@ -527,7 +557,10 @@ private fun VirtualNodeRow(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
             modifier = Modifier
@@ -535,23 +568,36 @@ private fun VirtualNodeRow(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = when (node) {
-                    is VirtualNode.Folder -> Icons.Default.Folder
-                    is VirtualNode.FileItem -> when {
-                        node.mimeType.startsWith("image/") -> Icons.Default.Image
-                        node.mimeType.startsWith("video/") -> Icons.Default.VideoFile
-                        node.mimeType.startsWith("audio/") -> Icons.Default.AudioFile
-                        node.mimeType == "application/pdf" -> Icons.Default.PictureAsPdf
-                        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        when (node) {
+                            is VirtualNode.Folder -> MaterialTheme.colorScheme.primaryContainer
+                            is VirtualNode.FileItem -> MaterialTheme.colorScheme.secondaryContainer
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when (node) {
+                        is VirtualNode.Folder -> Icons.Default.Folder
+                        is VirtualNode.FileItem -> when {
+                            node.mimeType.startsWith("image/") -> Icons.Default.Image
+                            node.mimeType.startsWith("video/") -> Icons.Default.VideoFile
+                            node.mimeType.startsWith("audio/") -> Icons.Default.AudioFile
+                            node.mimeType == "application/pdf" -> Icons.Default.PictureAsPdf
+                            else -> Icons.AutoMirrored.Filled.InsertDriveFile
+                        }
+                    },
+                    contentDescription = null,
+                    tint = when (node) {
+                        is VirtualNode.Folder -> MaterialTheme.colorScheme.primary
+                        is VirtualNode.FileItem -> MaterialTheme.colorScheme.secondary
                     }
-                },
-                contentDescription = null,
-                tint = when (node) {
-                    is VirtualNode.Folder -> MaterialTheme.colorScheme.primary
-                    is VirtualNode.FileItem -> MaterialTheme.colorScheme.secondary
-                }
-            )
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

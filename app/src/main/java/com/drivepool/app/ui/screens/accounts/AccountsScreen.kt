@@ -3,6 +3,7 @@ package com.drivepool.app.ui.screens.accounts
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
@@ -46,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -58,6 +61,7 @@ import com.drivepool.app.domain.model.AccountStorage
 import com.drivepool.app.domain.model.formatBytes
 import com.drivepool.app.ui.components.ConfirmDeleteDialog
 import com.drivepool.app.ui.components.ErrorBanner
+import com.drivepool.app.ui.components.StatusBanner
 import com.drivepool.app.ui.components.StorageMeterCard
 
 private val AvatarPalette = listOf(
@@ -118,23 +122,7 @@ fun AccountsScreen(
 
         copiedNotice?.let { notice ->
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(notice, style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { copiedNotice = null }) { Text("OK") }
-                    }
-                }
+                StatusBanner(message = notice, onDismiss = { copiedNotice = null })
             }
         }
 
@@ -155,21 +143,30 @@ fun AccountsScreen(
                         viewModel.createSignInIntent()?.let { authLauncher.launch(it) }
                     },
                     enabled = !state.isBusy,
-                    modifier = Modifier.weight(1f)
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Connect Google Account")
+                    Text("Add Account", style = MaterialTheme.typography.labelLarge)
                 }
 
                 OutlinedButton(
                     onClick = viewModel::refreshQuotas,
-                    enabled = !state.isBusy && state.accounts.isNotEmpty()
+                    enabled = !state.isBusy && state.accounts.isNotEmpty(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(48.dp)
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh quotas")
                 }
 
-                OutlinedButton(onClick = { showSetupGuide = !showSetupGuide }) {
+                OutlinedButton(
+                    onClick = { showSetupGuide = !showSetupGuide },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
                     Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "OAuth setup help")
                 }
             }
@@ -347,7 +344,12 @@ private fun AccountCard(
         (account.usedBytes.toFloat() / account.totalBytes.toFloat()).coerceIn(0f, 1f)
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -398,9 +400,12 @@ private fun AccountCard(
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 progress = { usedFraction },
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                strokeCap = StrokeCap.Round,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
             )
             Spacer(Modifier.height(6.dp))
 
@@ -410,8 +415,10 @@ private fun AccountCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${formatBytes(account.usedBytes)} used • ${formatBytes(account.freeBytes)} free of ${formatBytes(account.totalBytes)}",
-                    style = MaterialTheme.typography.bodySmall
+                    text = "${formatBytes(account.usedBytes)} used • ${formatBytes(account.freeBytes)} free",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 StatusChip(status = account.status)
             }
