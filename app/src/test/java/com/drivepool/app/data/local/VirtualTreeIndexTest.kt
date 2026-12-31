@@ -198,6 +198,13 @@ class VirtualTreeIndexTest {
         val updatedJob = db.transferDao().getById("job-1")!!
         assertThat(updatedJob.checkpointJson).isEqualTo("{\"virtualFileId\":\"vf-1\"}")
         assertThat(updatedJob.activeAccountId).isEqualTo("acc-2")
+
+        // Active upload lookup prevents duplicate backup queuing while upload is in-flight
+        val activeLookup = db.transferDao().getActiveUploadBySourceUri("content://media/1")
+        assertThat(activeLookup?.jobId).isEqualTo("job-1")
+
+        db.transferDao().updateBytesTransferred("job-1", 8_500L, 1234L)
+        assertThat(db.transferDao().getById("job-1")?.bytesTransferred).isEqualTo(8_500L)
     }
 
     @Test

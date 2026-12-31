@@ -24,16 +24,18 @@ class DownloadTransferWorker(
         val fileName = inputData.getString(KEY_FILE_NAME) ?: "File"
 
         val notificationId = jobId.hashCode()
-        setForeground(
-            TransferNotificationHelper.createProgressForegroundInfo(
-                context = applicationContext,
-                notificationId = notificationId,
-                title = "Downloading $fileName",
-                subtitle = "Starting...",
-                percent = 0,
-                indeterminate = true
+        runCatching {
+            setForeground(
+                TransferNotificationHelper.createProgressForegroundInfo(
+                    context = applicationContext,
+                    notificationId = notificationId,
+                    title = "Downloading $fileName",
+                    subtitle = "Starting...",
+                    percent = 0,
+                    indeterminate = true
+                )
             )
-        )
+        }
 
         val transferDao = container.database.transferDao()
         val job = transferDao.getById(jobId)
@@ -50,16 +52,22 @@ class DownloadTransferWorker(
                     val pct = (fraction * 100f).toInt().coerceIn(0, 100)
                     if (pct != lastPct && (pct % 5 == 0 || pct == 100)) {
                         lastPct = pct
-                        setForegroundAsync(
-                            TransferNotificationHelper.createProgressForegroundInfo(
-                                context = applicationContext,
-                                notificationId = notificationId,
-                                title = "Downloading $fileName",
-                                subtitle = "$pct% complete",
-                                percent = pct,
-                                indeterminate = false
+                        if (pct % 10 == 0 && job != null && job.totalBytes > 0L) {
+                            val approxBytes = ((job.totalBytes * pct) / 100L).coerceAtMost(job.totalBytes)
+                            transferDao.updateBytesTransferred(jobId, approxBytes, System.currentTimeMillis())
+                        }
+                        runCatching {
+                            setForegroundAsync(
+                                TransferNotificationHelper.createProgressForegroundInfo(
+                                    context = applicationContext,
+                                    notificationId = notificationId,
+                                    title = "Downloading $fileName",
+                                    subtitle = "$pct% complete",
+                                    percent = pct,
+                                    indeterminate = false
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }

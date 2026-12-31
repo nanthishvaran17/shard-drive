@@ -18,16 +18,18 @@ class RebalanceWorker(
         val app = applicationContext as DrivePoolApp
         val container = app.container
 
-        setForeground(
-            TransferNotificationHelper.createProgressForegroundInfo(
-                context = applicationContext,
-                notificationId = REBALANCE_NOTIFICATION_ID,
-                title = "Rebalancing DrivePool",
-                subtitle = "Checking account fill levels...",
-                percent = 0,
-                indeterminate = true
+        runCatching {
+            setForeground(
+                TransferNotificationHelper.createProgressForegroundInfo(
+                    context = applicationContext,
+                    notificationId = REBALANCE_NOTIFICATION_ID,
+                    title = "Rebalancing DrivePool",
+                    subtitle = "Checking account fill levels...",
+                    percent = 0,
+                    indeterminate = true
+                )
             )
-        )
+        }
 
         return try {
             val movedCount = container.storagePoolRepository.rebalancePool()

@@ -250,6 +250,12 @@ class DrivePoolEndToEndTest {
         val rebalancedPlacements = db.virtualTreeDao().getPlacementsForFile(uploadedTo1.fileId)
         assertThat(rebalancedPlacements[0].accountId).isEqualTo("acc-2")
 
+        // Verify 0-byte empty file upload succeeds cleanly via metadata creation
+        val emptyFile = File(context.cacheDir, "empty_note.txt").apply { writeBytes(ByteArray(0)) }
+        val uploadedEmpty = poolRepo.uploadFromUri(VirtualFolderEntity.ROOT_FOLDER_ID, Uri.fromFile(emptyFile))
+        assertThat(uploadedEmpty.name).isEqualTo("empty_note.txt")
+        assertThat(uploadedEmpty.totalSize).isEqualTo(0L)
+
         // Verify 429 maps to TransientRateLimit
         forceRateLimitOnce = true
         assertThrows(PoolError.TransientRateLimit::class.java) {
@@ -327,7 +333,17 @@ class DrivePoolEndToEndTest {
                 }
 
                 request.method == "POST" && path == "/drive/v3/files" -> {
-                    MockResponse().setResponseCode(200).setBody("""{"id":"folder-drivepool","name":"DrivePool","mimeType":"application/vnd.google-apps.folder"}""")
+                    val bodyText = request.body.readUtf8()
+                    val nameMatch = Regex(""""name"\s*:\s*"([^"]+)"""").find(bodyText)
+                    val remoteName = nameMatch?.groupValues?.get(1) ?: "DrivePool"
+                    if (remoteName == "DrivePool") {
+                        MockResponse().setResponseCode(200).setBody("""{"id":"folder-drivepool","name":"DrivePool","mimeType":"application/vnd.google-apps.folder"}""")
+                    } else {
+                        val id = "drv_${nextDriveFileSeq++}"
+                        driveFileNames[id] = remoteName
+                        storedDriveBytes[id] = ByteArray(0)
+                        MockResponse().setResponseCode(200).setBody("""{"id":"$id","name":"$remoteName","size":"0"}""")
+                    }
                 }
 
                 request.method == "POST" && path == "/upload/drive/v3/files" -> {

@@ -23,16 +23,18 @@ class PhotoBackupWorker(
         val folders = backupDao.getEnabledBackupFolders()
         if (folders.isEmpty()) return Result.success()
 
-        setForeground(
-            TransferNotificationHelper.createProgressForegroundInfo(
-                context = applicationContext,
-                notificationId = BACKUP_SCAN_NOTIFICATION_ID,
-                title = "Scanning folders for backup",
-                subtitle = "Checking ${folders.size} folder(s)...",
-                percent = 0,
-                indeterminate = true
+        runCatching {
+            setForeground(
+                TransferNotificationHelper.createProgressForegroundInfo(
+                    context = applicationContext,
+                    notificationId = BACKUP_SCAN_NOTIFICATION_ID,
+                    title = "Scanning folders for backup",
+                    subtitle = "Checking ${folders.size} folder(s)...",
+                    percent = 0,
+                    indeterminate = true
+                )
             )
-        )
+        }
 
         var queuedCount = 0
         val settings = container.backupSettingsStore.settings.value
@@ -61,6 +63,9 @@ class PhotoBackupWorker(
                     val modified = child.lastModified()
                     val size = child.length()
                     if (existing != null && existing.sizeBytes == size && existing.lastModified == modified) {
+                        continue
+                    }
+                    if (container.database.transferDao().getActiveUploadBySourceUri(docUriStr) != null) {
                         continue
                     }
 

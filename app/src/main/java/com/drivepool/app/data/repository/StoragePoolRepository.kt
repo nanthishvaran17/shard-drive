@@ -465,7 +465,7 @@ class StoragePoolRepository(
         sourceUri: Uri,
         existingJobId: String? = null,
         desiredRedundancyCopies: Int = 1,
-        onProgress: (bytesUploaded: Long, totalBytes: Long) -> Unit = { _, _ -> }
+        onProgress: suspend (bytesUploaded: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): VirtualFileEntity = withContext(Dispatchers.IO) {
         val parentFolder = virtualTreeDao.getFolderById(targetFolderId)
             ?: error("Target folder does not exist.")
@@ -1007,7 +1007,7 @@ class StoragePoolRepository(
      */
     suspend fun downloadToCache(
         fileId: String,
-        onProgress: (Float) -> Unit = {}
+        onProgress: suspend (Float) -> Unit = {}
     ): File = withContext(Dispatchers.IO) {
         val file = virtualTreeDao.getFileById(fileId) ?: error("File not found in index.")
         val allPlacements = virtualTreeDao.getPlacementsForFile(fileId)
@@ -1086,7 +1086,7 @@ class StoragePoolRepository(
     suspend fun downloadToStream(
         fileId: String,
         outputStream: OutputStream,
-        onProgress: (Float) -> Unit = {}
+        onProgress: suspend (Float) -> Unit = {}
     ) = withContext(Dispatchers.IO) {
         val cached = downloadToCache(fileId, onProgress)
         cached.inputStream().use { input -> input.copyTo(outputStream) }

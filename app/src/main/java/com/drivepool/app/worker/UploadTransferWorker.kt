@@ -28,17 +28,20 @@ class UploadTransferWorker(
         val lastModified = inputData.getLong(KEY_LAST_MODIFIED, 0L)
 
         val notificationId = jobId.hashCode()
-        setForeground(
-            TransferNotificationHelper.createProgressForegroundInfo(
-                context = applicationContext,
-                notificationId = notificationId,
-                title = "Uploading $fileName",
-                subtitle = "Preparing...",
-                percent = 0,
-                indeterminate = true
+        runCatching {
+            setForeground(
+                TransferNotificationHelper.createProgressForegroundInfo(
+                    context = applicationContext,
+                    notificationId = notificationId,
+                    title = "Uploading $fileName",
+                    subtitle = "Preparing...",
+                    percent = 0,
+                    indeterminate = true
+                )
             )
-        )
+        }
 
+        val transferDao = container.database.transferDao()
         return try {
             var lastReportedPct = -1
             val defaultRedundancy = container.appLockManager.settings.value.defaultRedundancyCopies
@@ -52,16 +55,21 @@ class UploadTransferWorker(
                 if (pct != lastReportedPct && (pct % 5 == 0 || pct == 100)) {
                     lastReportedPct = pct
                     setProgressAsync(workDataOf(KEY_PROGRESS_PERCENT to pct))
-                    setForegroundAsync(
-                        TransferNotificationHelper.createProgressForegroundInfo(
-                            context = applicationContext,
-                            notificationId = notificationId,
-                            title = "Uploading $fileName",
-                            subtitle = "${formatBytes(written)} / ${formatBytes(total)} ($pct%)",
-                            percent = pct,
-                            indeterminate = false
+                    if (pct % 10 == 0 || pct == 100) {
+                        transferDao.updateBytesTransferred(jobId, written, System.currentTimeMillis())
+                    }
+                    runCatching {
+                        setForegroundAsync(
+                            TransferNotificationHelper.createProgressForegroundInfo(
+                                context = applicationContext,
+                                notificationId = notificationId,
+                                title = "Uploading $fileName",
+                                subtitle = "${formatBytes(written)} / ${formatBytes(total)} ($pct%)",
+                                percent = pct,
+                                indeterminate = false
+                            )
                         )
-                    )
+                    }
                 }
             }
 

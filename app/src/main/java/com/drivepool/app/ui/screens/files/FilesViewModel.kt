@@ -86,7 +86,7 @@ class FilesViewModel(
                     }
                     transferProgress.value = pct
                     transferLabel.value = "Uploading ${active.fileName}..."
-                } else {
+                } else if (trackedJobs.isNotEmpty()) {
                     transferProgress.value = null
                     transferLabel.value = null
                 }

@@ -171,9 +171,9 @@ class GoogleOAuthManager(
 
         val sub = payload["sub"]?.jsonPrimitive?.content
             ?: error("id_token missing 'sub' claim.")
-        val email = payload["email"]?.jsonPrimitive?.content
-            ?: error("id_token missing 'email' claim.")
-        val name = payload["name"]?.jsonPrimitive?.content ?: email.substringBefore("@")
+        val email = payload["email"]?.jsonPrimitive?.content.orEmpty()
+        val name = payload["name"]?.jsonPrimitive?.content
+            ?: email.substringBefore("@").ifBlank { "Google User" }
         return AuthenticatedAccount(accountId = sub, email = email, displayName = name)
     }
 

@@ -15,6 +15,20 @@ interface TransferDao {
     @Query("SELECT * FROM transfer_jobs WHERE jobId = :jobId")
     suspend fun getById(jobId: String): TransferJobEntity?
 
+    @Query(
+        """
+        SELECT * FROM transfer_jobs
+        WHERE sourceUri = :sourceUri
+          AND direction = 'UPLOAD'
+          AND state IN ('QUEUED', 'RUNNING', 'PAUSED_RETRY')
+        LIMIT 1
+        """
+    )
+    suspend fun getActiveUploadBySourceUri(sourceUri: String): TransferJobEntity?
+
+    @Query("UPDATE transfer_jobs SET bytesTransferred = :bytesTransferred, updatedAt = :updatedAt WHERE jobId = :jobId")
+    suspend fun updateBytesTransferred(jobId: String, bytesTransferred: Long, updatedAt: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(job: TransferJobEntity)
 

@@ -154,7 +154,7 @@ class AccountDriveClient(
         mimeType: String,
         existingSessionUri: String? = null,
         onSessionCreated: suspend (String) -> Unit = {},
-        onProgress: (bytesWritten: Long, totalBytes: Long) -> Unit = { _, _ -> }
+        onProgress: suspend (bytesWritten: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): DriveFileDto = uploadByteRangeResumable(
         accountId = accountId,
         accountEmail = accountEmail,
@@ -185,7 +185,7 @@ class AccountDriveClient(
         mimeType: String,
         existingSessionUri: String? = null,
         onSessionCreated: suspend (String) -> Unit = {},
-        onProgress: (bytesUploadedInChunk: Long, totalChunkBytes: Long) -> Unit = { _, _ -> }
+        onProgress: suspend (bytesUploadedInChunk: Long, totalChunkBytes: Long) -> Unit = { _, _ -> }
     ): DriveFileDto = withContext(Dispatchers.IO) {
         executeAuthenticated(accountId, accountEmail) { bearer ->
             var sessionUri = existingSessionUri
@@ -356,7 +356,7 @@ class AccountDriveClient(
         accountEmail: String,
         driveFileId: String,
         outputStream: OutputStream,
-        onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> }
+        onProgress: suspend (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ) = withContext(Dispatchers.IO) {
         executeAuthenticated(accountId, accountEmail) { bearer ->
             val resp = api.downloadFile(bearer, driveFileId)
