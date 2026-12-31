@@ -4,16 +4,18 @@
 
 <br/><br/>
 
+[![Release](https://img.shields.io/badge/Release-v2.0.0-0C66E4?style=flat-square)](https://github.com/nanthishvaran17/shard-drive/releases/tag/v2.0.0)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-007AFF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Android](https://img.shields.io/badge/Android-API%2026%E2%80%9335-34C759?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
 [![Compose](https://img.shields.io/badge/Compose-Material%203-5856D6?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![Drive API](https://img.shields.io/badge/Drive%20API-v3-FF9500?style=flat-square&logo=googledrive&logoColor=white)](https://developers.google.com/drive)
+[![Tests](https://img.shields.io/badge/Tests-28%20Passing-0C831F?style=flat-square)](#getting-started)
 [![License: MIT](https://img.shields.io/badge/License-MIT-1D1D1F?style=flat-square)](LICENSE)
 
 <h3>Pool multiple Google Drive accounts into one unified virtual filesystem on Android.</h3>
 
 <p>
-  <b>ShardDrive</b> (app name <code>DrivePool</code>, package <code>com.drivepool.app</code>) unifies free storage across all your connected Google Drive accounts into a single Material 3 file explorer — with automatic byte-range sharding, 308 resumable slice recovery, multi-copy redundancy, smart quota rebalancing, and Keystore-backed security.
+  <b>ShardDrive</b> (app name <code>DrivePool</code>, package <code>com.drivepool.app</code>) unifies free storage across all your connected Google Drive accounts into a clean Material 3 file explorer — with automatic byte-range sharding, 308 resumable slice &amp; multi-chunk checkpoint recovery, Drive auto-sync, multi-copy redundancy, smart rebalancing, and Keystore-backed security.
 </p>
 
 [Core Capabilities](#core-capabilities) •
@@ -31,16 +33,19 @@
 
 | Feature | How ShardDrive Handles It |
 | :--- | :--- |
-| **Unified Virtual Filesystem** | Browse folders & files across all linked Google Drives as one seamless tree backed by **Room v3** (`VirtualFolderEntity` + `VirtualFileEntity`). |
-| **Smart Byte-Range Sharding** | **`ChunkPlanner`** keeps a 5 MB safety buffer per Drive, fits small files on the best single account, and splits oversized files (`>= 1 MB` chunks) across multiple accounts. |
-| **Resumable 2 MB Slice Engine** | **`AccountDriveClient`** & **`UploadTransferWorker`** persist `activeSessionUri` in Room and recover seamlessly from `308 Resume Incomplete` responses. |
-| **Multi-Copy Redundancy & Failover** | **`RedundancyPlanner`** replicates uploads across **1×, 2×, or 3×** distinct active accounts with automatic failover during downloads if an account goes offline. |
-| **Smart Pool Rebalancing** | **`RebalancePlanner`** & **`RebalanceWorker`** balance fill ratios across connected accounts automatically to prevent one Drive from filling up first. |
-| **Duplicate Finder (`ToolsScreen`)** | Scans virtual files by checksum (`DuplicateGroup`) so you can review and clean up redundant copies across the pool. |
+| **Unified Virtual Filesystem** | Browse, create folders, rename, move, sort (`Name`, `Newest`, `Largest`), preview, share, and delete (with explicit confirmation) across all linked Drives backed by **Room v3**. |
+| **Global Search & Type Filters** | Search across every connected account by filename and filter by `Images`, `Videos`, `Audio`, `PDF`, or `Text` (`FilesScreen`). |
+| **Auto Drive Sync & Discovery** | **`syncFilesFromConnectedDrives()`** imports existing visible files from each account's `DrivePool/` folder and reconstructs split `.drivepool-manifest.json` archives automatically. |
+| **Smart Byte-Range Sharding** | **`ChunkPlanner`** keeps a 5 MB safety buffer per Drive, picks the account with the most free space for normal files, and splits oversized files (`>= 1 MB` chunks) across multiple accounts. |
+| **Resumable 2 MB Slice & Checkpoint Engine** | **`AccountDriveClient`** & **`UploadTransferWorker`** persist `activeSessionUri` and `checkpointJson` in Room to recover from `308 Resume Incomplete`, skip already-committed shards, and handle 0-byte uploads cleanly. |
+| **Multi-Copy Redundancy & Failover** | **`RedundancyPlanner`** replicates important files across **1×, 2×, or 3×** distinct active accounts with automatic download failover if an account is offline or signed out. |
+| **85% Low-Space Pool Alert** | **`StorageMeterCard`** and **`TransferNotificationHelper`** alert you when combined pool utilization reaches or exceeds 85%. |
+| **Smart Pool Rebalancing** | **`RebalancePlanner`** & **`RebalanceWorker`** move single-copy files between accounts (on Wi-Fi + charging) to keep fill ratios balanced. |
+| **Duplicate Finder (`ToolsScreen`)** | Groups files with identical SHA-256 checksums (`DuplicateGroup`) and provides a safe checkbox review screen before deleting any copy. |
 | **Portable Pool Index Backup** | Export and restore the entire virtual folder, file, and shard-placement index as portable JSON (`exportPoolIndexJson` / `importPoolIndexJson`) via `ToolsScreen`. |
-| **Biometric + PIN App Lock** | **`AppLockManager`** & **`LockScreen`** protect the app with AndroidX Biometric unlock and a 4–6 digit PIN stored as a salted SHA-256 hash in Keystore prefs. |
-| **Keystore OAuth 2.0 Vault** | **`KeystoreTokenVault`** secures AppAuth access & refresh tokens locally with **Android Keystore (`AES-256-GCM`)**. |
-| **Automated Media Backup** | **`PhotoBackupWorker`** scans selected folders with Wi-Fi / charging constraints and SHA-256 deduplication (`BackedUpMediaEntity`). |
+| **Biometric + PIN App Lock** | **`AppLockManager`** & **`LockScreen`** protect the app with AndroidX Biometric unlock and a 4–6 digit PIN stored as a salted SHA-256 hash inside Keystore-encrypted prefs. |
+| **Keystore OAuth 2.0 Vault** | **`KeystoreTokenVault`** secures AppAuth PKCE access & refresh tokens per account locally with **Android Keystore (`AES-256-GCM`)**; passwords are never stored. |
+| **Automated Media Backup** | **`PhotoBackupWorker`** scans selected phone folders with Wi-Fi-only / charging-only constraints, active-upload deduplication, and SHA-256 tracking (`BackedUpMediaEntity`). |
 
 ---
 
@@ -50,10 +55,10 @@
 | :--- | :--- | :--- |
 | **Multi-Account Quota** | Siloed per account (15 GB each) | **Unified virtual pool** combining all linked Drives |
 | **Oversized Files** | Fails if a file exceeds one account's free space | **`ChunkPlanner`** splits files into byte-range shards across accounts |
-| **Interrupted Transfers** | Restarts large uploads from zero | **2 MB slice resumable uploads** with `308 Resume Incomplete` recovery |
-| **Data Durability** | Single-account copy only | **Configurable 1×–3× redundancy** + **smart account rebalancing** |
-| **App & Token Security** | Basic token storage | **Keystore AES-256-GCM** + **Biometric & Salted-PIN App Lock** |
-| **Remote Visibility** | Proprietary blobs hard to inspect | Cleanly organized inside a visible `DrivePool` folder in each Google Drive |
+| **Interrupted Transfers** | Restarts large uploads from zero | **2 MB slice resumable uploads** + **multi-chunk checkpoints** (`308 Resume Incomplete`) |
+| **Data Durability** | Single-account copy only | **Configurable 1×–3× redundancy** + **smart rebalancing** + **portable JSON index backup** |
+| **App & Token Security** | Basic token storage | **Keystore AES-256-GCM** + **Biometric & Salted-PIN App Lock** + **`dataExtractionRules`** |
+| **Remote Visibility** | Proprietary blobs hard to inspect | Cleanly organized inside a visible `DrivePool/` folder in each Google Drive |
 
 ---
 
@@ -89,7 +94,7 @@ flowchart LR
 
 ## Resumable Upload & Reassembly Flow
 
-Every chunk upload tracks its Google Drive resumable session URI in Room (`TransferJobEntity`), so network drops or rate limits resume from the last committed byte instead of starting over:
+Every upload tracks its Google Drive resumable session URI and completed chunk placements in Room (`TransferJobEntity`), so network drops or rate limits resume from the last committed byte and skip already-uploaded chunks:
 
 <div align="center">
   <img src="docs/assets/shard-drive-transfer-flow.svg" alt="ShardDrive Resumable Upload and Reassembly Pipeline" width="100%" />
@@ -162,11 +167,11 @@ flowchart TB
 
 | Entity | Purpose |
 | :--- | :--- |
-| `AccountEntity` | Linked Google accounts, total/used/free storage quota, status, and root `DrivePool` folder ID |
+| `AccountEntity` | Linked Google accounts, total/used/free storage quota, status (`ACTIVE`, `NEEDS_REAUTH`, `OFFLINE`, `QUOTA_FULL`), and root `DrivePool` folder ID |
 | `VirtualFolderEntity` | Unified virtual directory hierarchy independent of physical Drive accounts |
-| `VirtualFileEntity` | Logical file metadata (name, MIME type, total byte size, SHA-256 checksum) |
-| `FilePlacementEntity` | Maps each file's byte-range shard (`chunkIndex`, `offsetBytes`, `lengthBytes`) to its remote `accountId` & `driveFileId` |
-| `TransferJobEntity` | Tracks active/paused/failed uploads & downloads, `activeSessionUri`, `checkpointJson`, and byte progress |
+| `VirtualFileEntity` | Logical file metadata (name, virtual path, MIME type, total byte size, SHA-256 checksum, `isChunked`, `redundancyCopies`) |
+| `FilePlacementEntity` | Maps each file shard (`chunkIndex`, `chunkSize`, `chunkChecksum`, `copyIndex`) to its remote `accountId` & `driveFileId` |
+| `TransferJobEntity` | Tracks active/paused/failed uploads & downloads, `activeSessionUri`, `checkpointJson`, and live `bytesTransferred` progress |
 | `BackupFolderEntity` | User-selected local folders (`DocumentFile` tree URIs) monitored for backup |
 | `BackedUpMediaEntity` | Deduplication index (`sizeBytes`, `lastModified`, `sha256Checksum`) to skip already backed-up media |
 
@@ -174,10 +179,10 @@ flowchart TB
 
 ## Tech Stack
 
-- **Language & UI:** Kotlin `2.0.21`, Jetpack Compose (BOM `2024.11.00`), Material 3, Navigation Compose, Coil
-- **Local Persistence & Background:** Room `2.6.1` (Schema `v3`), WorkManager `2.10.0`, AndroidX Biometric, AndroidX Security Crypto, DocumentFile
+- **Language & UI:** Kotlin `2.0.21`, Jetpack Compose (BOM `2024.11.00`), Material 3 (`DrivePoolTypography` + light/dark `DrivePoolTheme`), Navigation Compose, Coil
+- **Local Persistence & Background:** Room `2.6.1` (Schema `v3`), WorkManager `2.10.0`, AndroidX Biometric `1.1.0`, AndroidX Security Crypto, DocumentFile `1.0.1`
 - **Networking & Auth:** Retrofit `2.11.0`, OkHttp `4.12.0`, Kotlinx Serialization `1.7.3`, AppAuth `0.11.1`
-- **Testing:** JUnit 4, Robolectric `4.13`, AndroidX Room Testing, Kotlinx Coroutines Test, Google Truth
+- **Testing:** JUnit 4, Robolectric `4.13`, AndroidX Room Testing, OkHttp MockWebServer `4.12.0`, Kotlinx Coroutines Test, Google Truth
 
 ---
 
@@ -193,17 +198,25 @@ flowchart TB
    git clone https://github.com/nanthishvaran17/shard-drive.git
    cd shard-drive
    ```
-2. **Add your OAuth Client ID** to `local.properties` (already ignored by `.gitignore`) or export it as an environment variable:
+2. **Configure Google OAuth 2.0:**
+   - Enable the **Google Drive API** in Google Cloud Console.
+   - Under **OAuth consent screen**, add `https://www.googleapis.com/auth/drive.file` and list every Gmail account you want to pool under **Test users** (in Testing mode, up to 100 test users are supported and refresh tokens expire every 7 days unless verified & published).
+   - Create an **Android** OAuth Client ID for package `com.drivepool.app` and your debug/release SHA-1 (the **Accounts** screen's Help card displays your app's exact runtime SHA-1 via `AppSignatureUtil` with one-tap copy).
+3. **Add your OAuth Client ID** to `local.properties` (ignored by `.gitignore`) or export `GOOGLE_OAUTH_CLIENT_ID`:
    ```properties
    GOOGLE_OAUTH_CLIENT_ID=1234567890-xxxx.apps.googleusercontent.com
    ```
-   > Gradle automatically configures `appAuthRedirectScheme` and `OAUTH_REDIRECT_URI` from `GOOGLE_OAUTH_CLIENT_ID` at build time. The **Connected Accounts** screen also surfaces your app's signing SHA-1 fingerprint (`AppSignatureUtil`) for quick Google Cloud Console setup.
-3. **Build & run unit tests:**
+   > Gradle automatically configures `appAuthRedirectScheme` and `OAUTH_REDIRECT_URI` from `GOOGLE_OAUTH_CLIENT_ID` at build time.
+4. **Build, lint & run all 28 tests:**
    ```bash
-   ./gradlew assembleDebug
-   ./gradlew testDebugUnitTest
+   ./gradlew testDebugUnitTest assembleDebug lintDebug
    ```
-   Unit tests verify `AccountPickerTest`, `ChunkPlannerTest`, `Phase3PlannersTest`, and `VirtualTreeIndexTest` using Robolectric & Truth.
+   The test suite covers:
+   - `AccountPickerTest` (6 tests)
+   - `ChunkPlannerTest` (5 tests)
+   - `Phase3PlannersTest` (4 tests)
+   - `VirtualTreeIndexTest` (9 tests)
+   - `DrivePoolEndToEndTest` (4 end-to-end HTTP `MockWebServer` + Room + `AppLockManager` tests)
 
 ---
 
